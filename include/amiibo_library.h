@@ -18,12 +18,21 @@ void amiibo_library_games(const char *path);
 bool amiibo_library_supports(unsigned index,int game);
 extern AmiiboEntry amiibo_entries[AMIIBO_MAX];
 extern unsigned amiibo_count;
+typedef enum {
+    AMIIBO_ERROR_NONE = 0,
+    AMIIBO_ERROR_NOT_INSTALLED,
+    AMIIBO_ERROR_TAG_MISSING,
+    AMIIBO_ERROR_TAG_SIZE,
+    AMIIBO_ERROR_TAG_MISMATCH,
+    AMIIBO_ERROR_SKIPPED_FILES,
+} AmiiboError;
 bool amiibo_library_open(const char *root);
 unsigned amiibo_library_scan(const char *directory);
 bool amiibo_library_load(unsigned index);
 void amiibo_library_remove(void);
 int amiibo_library_active(void);
-const char *amiibo_library_error(void);
+AmiiboError amiibo_library_error(void);
+unsigned amiibo_library_skipped(void);
 bool amiibo_library_path(unsigned index, const char *extension, char *out, size_t size);
 void amiibo_library_load_favorites(const char *path);
 void amiibo_library_save_favorites(const char *path);

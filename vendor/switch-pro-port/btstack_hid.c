@@ -49,7 +49,7 @@ static bool stalled_logged;
 static btstack_timer_source_t input_timer;
 static btstack_packet_callback_registration_t hci_callback;
 
-#define SWITCH_INPUT_INTERVAL_MS 24
+#define SWITCH_INPUT_INTERVAL_MS 15
 
 uint8_t g_esp32_mac[6];
 

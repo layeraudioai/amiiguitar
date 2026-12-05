@@ -19,7 +19,8 @@ Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, *
 ## Features
 
 - **Native Bluetooth Pro Controller (`057E:2009`):**
-  - Full 1-to-1 passthrough in **Play** mode: all buttons, both analog sticks, 6-axis gyro/accelerometer (IMU), real battery level, `HOME`, and `Capture` (short press = screenshot, long press = 30s video clip on the target console).
+  - Full passthrough in **Play** mode: all buttons, both analog sticks, 6-axis gyro/accelerometer (IMU) from the console's own sensors, and real battery level.
+  - `Capture` short press takes a screenshot on the target console. HOS keeps `HOME` and long `Capture` to itself, so **Play** mode shows touch buttons for them: **HOME** (held while touched, so a long touch opens Quick Settings) and **Video** (saves the last 30 seconds).
   - Supports **Switch Lite**, **Switch v1/v2/OLED** handheld, detached **Dual Joy-Con**, and **Pro Controller**.
   - In **Menu** mode, `HOME` and `Capture` are never intercepted — your console behaves normally.
 - **Wii U / 3DS + Liquid Glass UI:**
@@ -31,11 +32,13 @@ Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, *
   - **Screen-off** button for distraction-free play.
 - **Physical amiibo reader & auto-dump (v1.1.0):**
   - Tap any physical amiibo to the right stick (Switch Lite or attached right Joy-Con) at any time — Amiipad reads the 540-byte NTAG215 dump directly via `nfc:sys`, names it automatically, and saves it to `sdmc:/switch/amiipad/amiibo/` (no `key_retail.bin` needed).
-  - In **Play** mode, the reader turns on only while the game is waiting for an amiibo, so gyro stays clean during normal play. A tapped amiibo goes straight into the game.
+  - In **Play** mode, tapping a physical amiibo also sends it straight into the connected game over Bluetooth.
+- **Every amiibo in the catalog, no dumps needed (v1.2.0):**
+  - Pick any of the 852 amiibo and press **Scan**: Amiipad creates a fresh, never-used tag signed with your console's own amiibo keys and saves it to `sdmc:/switch/amiipad/amiibo/`.
+  - Keys are derived on the console the same way Lockpick_RCM does it (via `spl`, or from `sdmc:/switch/prod.keys`) and checked against the known hash. No keys or dumps are bundled.
 - **Lean binary (~10 MB) + Updates:**
-  - Background priority artwork cache (`sdmc:/switch/amiipad/cache/amiibo/`).
-  - On launch, Amiipad syncs the Switch / Switch 2 game compatibility list from AmiiboAPI and checks GitHub Releases in the background.
-  - **Update** downloads a newer `amiipad.nro` and offers to restart into it.
+  - Background artwork cache: amiibo art (`cache/amiibo/`) and game covers found by name on Nintendo's catalog (`cache/games/`), visible items first.
+  - On launch, Amiipad syncs the Switch / Switch 2 game compatibility list from AmiiboAPI, downloads a newer `amiipad.nro` from GitHub Releases if there is one, and offers to restart into it. The **Update** button does the same on demand.
 
 ---
 

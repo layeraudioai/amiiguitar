@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -21,6 +22,11 @@
 #define AMIIBO_GAMES_URL "https://raw.githubusercontent.com/N3evin/AmiiboAPI/master/database/games_info.json"
 #define AMIIBO_IMG_FMT "https://raw.githubusercontent.com/N3evin/AmiiboAPI/master/images/icon_%.*s-%s.png"
 #define ART_CACHE_DIR "sdmc:/switch/amiipad/cache/amiibo"
+#define COVER_CACHE_DIR "sdmc:/switch/amiipad/cache/games"
+#define COVER_SEARCH_URL "https://u3b6gr4ua3-dsn.algolia.net/1/indexes/store_game_en_us/query"
+#define COVER_SEARCH_APP "X-Algolia-Application-Id: U3B6GR4UA3"
+#define COVER_SEARCH_KEY "X-Algolia-API-Key: a29c6927638bfd8cee23993e51e721c9"
+#define COVER_IMAGE_FMT "https://res.cloudinary.com/ncom/image/fetch/w_160,h_160,c_fill,r_24,f_webp,q_90/%s"
 #define DEFAULT_RELEASE_URL "https://api.github.com/repos/toadharvard/amiipad/releases/latest"
 #define ETAG_PATH "sdmc:/switch/amiipad/games_etag.txt"
 #define GAMES_TSV_TMP "sdmc:/switch/amiipad/amiibo/games.tsv.tmp"
@@ -48,6 +54,10 @@ static atomic_flag prio_lock = ATOMIC_FLAG_INIT;
 static char prio_ids[PRIO_MAX][17];
 static int prio_count;
 static char latest_ver[32];
+static atomic_bool cover_wanted[AMIIBO_GAME_MAX];
+static bool cover_tried[AMIIBO_GAME_MAX];
+static uint8_t cover_fails[AMIIBO_GAME_MAX];
+static CURL *cover_curl;
 static char nro_url[512];
 static Thread updater_thread;
 static bool thread_started;
@@ -333,60 +343,375 @@ static bool art_cached(const char *id) {
     return stat(path, &st) == 0 && st.st_size > 100;
 }
 
-static int fetch_art_png(const char *id) {
-    if (!id || strlen(id) != 16) return 0;
-    if (art_cached(id)) return 0;
-    char url[256], tmp[256], dst[256];
-    snprintf(url, sizeof(url), AMIIBO_IMG_FMT, 8, id, id + 8);
-    snprintf(tmp, sizeof(tmp), "%s/%s.tmp", ART_CACHE_DIR, id);
-    snprintf(dst, sizeof(dst), "%s/%s.png", ART_CACHE_DIR, id);
+#define ART_SLOTS 6
 
-    FILE *f = fopen(tmp, "wb");
-    if (!f) return 0;
+typedef struct {
+    CURL *easy;
+    FILE *file;
+    char id[17];
+    bool busy;
+} ArtSlot;
+
+typedef struct {
+    bool busy;
+    int done;
+    int failed;
+} ArtStep;
+
+static CURLM *art_multi;
+static ArtSlot art_slots[ART_SLOTS];
+
+static void art_paths(const char *id, char tmp[256], char dst[256]) {
+    snprintf(tmp, 256, "%s/%s.tmp", ART_CACHE_DIR, id);
+    snprintf(dst, 256, "%s/%s.png", ART_CACHE_DIR, id);
+}
+
+static bool art_in_flight(const char *id) {
+    for (int i = 0; i < ART_SLOTS; i++) {
+        if (art_slots[i].busy && !strcmp(art_slots[i].id, id)) return true;
+    }
+
+    return false;
+}
+
+static CURL *art_easy(void) {
     CURL *c = curl_easy_init();
-    if (!c) { fclose(f); remove(tmp); return -1; }
-    curl_easy_setopt(c, CURLOPT_URL, url);
+    if (!c) return NULL;
+
     curl_easy_setopt(c, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 3L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 12L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 4L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(c, CURLOPT_TCP_KEEPALIVE, 1L);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write_file_cb);
-    curl_easy_setopt(c, CURLOPT_WRITEDATA, f);
-    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progress_cb);
-    CURLcode res = curl_easy_perform(c);
-    long code = 0;
-    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
-    curl_easy_cleanup(c);
-    fclose(f);
 
-    if (res == CURLE_OK && code == 200 && !atomic_load(&stop_req)) {
-        if (rename(tmp, dst) == 0) {
-            atomic_store(&art_ready, true);
-            return 1;
-        }
+    return c;
+}
+
+static bool art_start(ArtSlot *slot, const char *id) {
+    char url[256], tmp[256], dst[256];
+    snprintf(url, sizeof(url), AMIIBO_IMG_FMT, 8, id, id + 8);
+    art_paths(id, tmp, dst);
+    if (!slot->easy) slot->easy = art_easy();
+    if (!slot->easy) return false;
+
+    slot->file = fopen(tmp, "wb");
+    if (!slot->file) return false;
+
+    curl_easy_setopt(slot->easy, CURLOPT_URL, url);
+    curl_easy_setopt(slot->easy, CURLOPT_WRITEDATA, slot->file);
+    curl_easy_setopt(slot->easy, CURLOPT_PRIVATE, (char *)slot);
+    memcpy(slot->id, id, sizeof(slot->id));
+    if (curl_multi_add_handle(art_multi, slot->easy) != CURLM_OK) {
+        fclose(slot->file);
+        slot->file = NULL;
+        remove(tmp);
+        return false;
     }
+
+    slot->busy = true;
+
+    return true;
+}
+
+static int art_finish(ArtSlot *slot, CURLcode res) {
+    char tmp[256], dst[256];
+    long code = 0;
+    curl_easy_getinfo(slot->easy, CURLINFO_RESPONSE_CODE, &code);
+    curl_multi_remove_handle(art_multi, slot->easy);
+    fclose(slot->file);
+    slot->file = NULL;
+    slot->busy = false;
+    art_paths(slot->id, tmp, dst);
+    if (res == CURLE_OK && code == 200 && !atomic_load(&stop_req) && rename(tmp, dst) == 0) {
+        atomic_store(&art_ready, true);
+        return 1;
+    }
+
     remove(tmp);
-    return (res != CURLE_OK) ? -1 : 0;
+
+    return res != CURLE_OK ? -1 : 0;
+}
+
+static void art_shutdown(void) {
+    for (int i = 0; i < ART_SLOTS; i++) {
+        ArtSlot *slot = &art_slots[i];
+        if (slot->busy) art_finish(slot, CURLE_ABORTED_BY_CALLBACK);
+        if (slot->easy) curl_easy_cleanup(slot->easy);
+        slot->easy = NULL;
+    }
+
+    if (art_multi) curl_multi_cleanup(art_multi);
+    art_multi = NULL;
 }
 
 static bool pop_prio_art(char out[17]) {
     while (atomic_flag_test_and_set_explicit(&prio_lock, memory_order_acquire)) {}
     bool ok = false;
     if (prio_count > 0) {
-        memcpy(out, prio_ids[0], 17);
-        for (int i = 1; i < prio_count; i++) memcpy(prio_ids[i - 1], prio_ids[i], 17);
         prio_count--;
+        memcpy(out, prio_ids[prio_count], 17);
         ok = true;
     }
     atomic_flag_clear_explicit(&prio_lock, memory_order_release);
     return ok;
 }
 
+static void cover_key(const char *name, char key[17]) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        hash ^= *p;
+        hash *= 0x100000001b3ULL;
+    }
+
+    snprintf(key, 17, "%016llx", (unsigned long long)hash);
+}
+
+static bool cover_file(int game, char *out, size_t size) {
+    if (game < 0 || game >= (int)amiibo_game_count) return false;
+
+    char key[17];
+    cover_key(amiibo_games[game], key);
+    int n = snprintf(out, size, "%s/%s.webp", COVER_CACHE_DIR, key);
+
+    return n > 0 && (size_t)n < size;
+}
+
+static bool cover_cached(int game) {
+    char path[256];
+    struct stat st;
+
+    return cover_file(game, path, sizeof(path)) && stat(path, &st) == 0 && st.st_size > 100;
+}
+
+static void normalize_title(const char *in, char *out, size_t size) {
+    size_t n = 0;
+    bool space = false;
+    for (const unsigned char *p = (const unsigned char *)in; *p && n + 1 < size; p++) {
+        if (isalnum(*p)) {
+            if (space && n > 0) out[n++] = ' ';
+            if (n + 1 < size) out[n++] = (char)tolower(*p);
+            space = false;
+        } else {
+            space = true;
+        }
+    }
+    out[n] = 0;
+}
+
+static int abort_on_stop(void *clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
+    (void)clientp; (void)dltotal; (void)dlnow; (void)ultotal; (void)ulnow;
+
+    return atomic_load(&stop_req) ? 1 : 0;
+}
+
+static bool cover_fetch(const char *url, const char *post, MemBuf *buf) {
+    buf->size = 0;
+    struct curl_slist *headers = NULL;
+    curl_easy_reset(cover_curl);
+    curl_easy_setopt(cover_curl, CURLOPT_URL, url);
+    curl_easy_setopt(cover_curl, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
+    curl_easy_setopt(cover_curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(cover_curl, CURLOPT_CONNECTTIMEOUT, 4L);
+    curl_easy_setopt(cover_curl, CURLOPT_TIMEOUT, 8L);
+    curl_easy_setopt(cover_curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(cover_curl, CURLOPT_XFERINFOFUNCTION, abort_on_stop);
+    curl_easy_setopt(cover_curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(cover_curl, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(cover_curl, CURLOPT_WRITEFUNCTION, write_mem);
+    curl_easy_setopt(cover_curl, CURLOPT_WRITEDATA, buf);
+    if (post) {
+        headers = curl_slist_append(headers, COVER_SEARCH_APP);
+        headers = curl_slist_append(headers, COVER_SEARCH_KEY);
+        headers = curl_slist_append(headers, "Content-Type: application/json");
+        curl_easy_setopt(cover_curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(cover_curl, CURLOPT_POSTFIELDS, post);
+    }
+
+    CURLcode res = curl_easy_perform(cover_curl);
+    long code = 0;
+    curl_easy_getinfo(cover_curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_slist_free_all(headers);
+    if (res != CURLE_OK || code != 200) app_log("Covers: fetch failed curl=%d http=%ld", (int)res, code);
+
+    return res == CURLE_OK && code == 200 && buf->data;
+}
+
+static const char *square_source(json_t *hit) {
+    const char *platform = json_string_value(json_object_get(hit, "platform"));
+    const char *square = json_string_value(json_object_get(hit, "productImageSquare"));
+    if (!platform || strncmp(platform, "Nintendo Switch", 15) || !square || !square[0]) return NULL;
+
+    const char *inner = strstr(square + 1, "https://");
+
+    return inner ? inner : NULL;
+}
+
+static bool title_prefix(const char *a, const char *b) {
+    size_t n = strlen(b);
+
+    return n > 0 && !strncmp(a, b, n) && (a[n] == 0 || a[n] == ' ');
+}
+
+static const char *pick_cover(json_t *hits, const char *wanted) {
+    const char *prefix = NULL, *first = NULL;
+    size_t i;
+    json_t *hit;
+    json_array_foreach(hits, i, hit) {
+        const char *source = square_source(hit);
+        const char *title = json_string_value(json_object_get(hit, "title"));
+        if (!source || !title) continue;
+
+        char normalized[192];
+        normalize_title(title, normalized, sizeof(normalized));
+        if (!strcmp(normalized, wanted)) return source;
+        if (!prefix && (title_prefix(normalized, wanted) || title_prefix(wanted, normalized))) prefix = source;
+        if (!first) first = source;
+    }
+
+    return prefix ? prefix : first;
+}
+
+static int search_cover(const char *name, char *image_url, size_t size) {
+    json_t *query = json_pack("{s:s, s:i, s:[s,s,s]}", "query", name, "hitsPerPage", 10,
+                              "attributesToRetrieve", "title", "productImageSquare", "platform");
+    char *body = query ? json_dumps(query, JSON_COMPACT) : NULL;
+    json_decref(query);
+    if (!body) return 0;
+
+    MemBuf buf = { .max_bytes = 512 * 1024 };
+    bool fetched = cover_fetch(COVER_SEARCH_URL, body, &buf);
+    free(body);
+    if (!fetched) {
+        free(buf.data);
+        return -1;
+    }
+
+    char wanted[192];
+    normalize_title(name, wanted, sizeof(wanted));
+    json_t *root = json_loads(buf.data, 0, NULL);
+    json_t *hits = json_object_get(root, "hits");
+    const char *source = json_is_array(hits) ? pick_cover(hits, wanted) : NULL;
+    if (source) snprintf(image_url, size, COVER_IMAGE_FMT, source);
+
+    json_decref(root);
+    free(buf.data);
+
+    return source ? 1 : 0;
+}
+
+static bool save_file(const MemBuf *data, const char *dst) {
+    char tmp[272];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return false;
+
+    bool ok = fwrite(data->data, 1, data->size, f) == data->size;
+    fclose(f);
+    ok = ok && rename(tmp, dst) == 0;
+    if (!ok) remove(tmp);
+
+    return ok;
+}
+
+static int fetch_cover(int game) {
+    char dst[256], image_url[768];
+    if (!cover_file(game, dst, sizeof(dst))) return 0;
+
+    if (!cover_curl) cover_curl = curl_easy_init();
+    if (!cover_curl) return -1;
+
+    const char *name = amiibo_games[game];
+    int found = search_cover(name, image_url, sizeof(image_url));
+    if (found <= 0) {
+        if (found == 0) app_log("Covers: no match for %s", name);
+        return found;
+    }
+
+    MemBuf image = { .max_bytes = 1024 * 1024 };
+    bool ok = cover_fetch(image_url, NULL, &image) && image.size > 100 && save_file(&image, dst);
+    free(image.data);
+    if (!ok) return -1;
+
+    atomic_store(&art_ready, true);
+
+    return 1;
+}
+
+static int next_cover(unsigned *cursor, bool background) {
+    for (unsigned g = 0; g < amiibo_game_count; g++) {
+        if (atomic_exchange(&cover_wanted[g], false) && !cover_tried[g] && !cover_cached((int)g)) return (int)g;
+    }
+
+    while (background && *cursor < amiibo_game_count) {
+        unsigned g = (*cursor)++;
+        if (!cover_tried[g] && !cover_cached((int)g)) return (int)g;
+    }
+
+    return -1;
+}
+
+static bool next_art_id(unsigned *bg_cursor, char id[17]) {
+    while (pop_prio_art(id)) {
+        if (!art_cached(id) && !art_in_flight(id)) return true;
+    }
+
+    while (*bg_cursor < amiibo_count) {
+        const char *cid = amiibo_entries[(*bg_cursor)++].id;
+        if (art_cached(cid) || art_in_flight(cid)) continue;
+
+        memcpy(id, cid, 17);
+        return true;
+    }
+
+    return false;
+}
+
+static ArtStep art_step(unsigned *bg_cursor) {
+    ArtStep step = {0};
+    if (!art_multi) art_multi = curl_multi_init();
+    if (!art_multi) return step;
+
+    for (int i = 0; i < ART_SLOTS; i++) {
+        char id[17];
+        if (art_slots[i].busy || !next_art_id(bg_cursor, id)) continue;
+        if (!art_start(&art_slots[i], id)) step.failed++;
+    }
+
+    int running = 0;
+    curl_multi_perform(art_multi, &running);
+
+    CURLMsg *msg;
+    int left;
+    while ((msg = curl_multi_info_read(art_multi, &left))) {
+        if (msg->msg != CURLMSG_DONE) continue;
+
+        ArtSlot *slot = NULL;
+        curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, (char **)&slot);
+        char id[17];
+        memcpy(id, slot->id, sizeof(id));
+        int r = art_finish(slot, msg->data.result);
+        if (r < 0) {
+            step.failed++;
+            app_updater_prioritize_art(id);
+        } else {
+            step.done++;
+        }
+    }
+
+    for (int i = 0; i < ART_SLOTS; i++) {
+        if (art_slots[i].busy) step.busy = true;
+    }
+
+    if (step.busy) curl_multi_wait(art_multi, NULL, 0, 100, NULL);
+
+    return step;
+}
+
 static void updater_worker(void *arg) {
     (void)arg;
-    unsigned bg_cursor = 0;
+    unsigned bg_cursor = 0, cover_cursor = 0;
     int net_fails = 0;
     int cooldown_ticks = 0;
 
@@ -422,29 +747,33 @@ static void updater_worker(void *arg) {
             svcSleepThread(100000000ULL);
             continue;
         }
-        char id[17];
-        if (pop_prio_art(id)) {
-            int r = fetch_art_png(id);
-            if (r < 0) { if (++net_fails >= 3) { cooldown_ticks = 250; net_fails = 0; } }
-            else net_fails = 0;
-            continue;
+        ArtStep step = art_step(&bg_cursor);
+        if (step.failed > 0) {
+            net_fails += step.failed;
+            if (net_fails >= 3) { cooldown_ticks = 250; net_fails = 0; }
+        } else if (step.done > 0) {
+            net_fails = 0;
         }
 
-        if (amiibo_count > 0 && bg_cursor < amiibo_count) {
-            const char *cid = amiibo_entries[bg_cursor++].id;
-            if (!art_cached(cid)) {
-                int r = fetch_art_png(cid);
-                if (r < 0) {
-                    bg_cursor--;
-                    if (++net_fails >= 3) { cooldown_ticks = 300; net_fails = 0; }
-                } else {
-                    net_fails = 0;
-                }
+        int game = next_cover(&cover_cursor, !step.busy);
+        if (game >= 0) {
+            int r = fetch_cover(game);
+            if (r < 0 && ++cover_fails[game] < 2) {
+                if (++net_fails >= 3) { cooldown_ticks = 250; net_fails = 0; }
+            } else {
+                cover_tried[game] = true;
+                if (r >= 0) net_fails = 0;
             }
-            continue;
         }
+
+        if (step.busy || game >= 0) continue;
+
         svcSleepThread(100000000ULL);
     }
+
+    art_shutdown();
+    if (cover_curl) curl_easy_cleanup(cover_curl);
+    cover_curl = NULL;
 }
 
 void app_updater_prioritize_art(const char *id) {
@@ -462,6 +791,14 @@ void app_updater_prioritize_art(const char *id) {
     atomic_flag_clear_explicit(&prio_lock, memory_order_release);
 }
 
+void app_updater_prioritize_cover(int game) {
+    if (game >= 0 && game < AMIIBO_GAME_MAX) atomic_store(&cover_wanted[game], true);
+}
+
+bool app_updater_cover_path(int game, char *out, unsigned size) {
+    return cover_file(game, out, size);
+}
+
 void app_updater_start(void) {
     if (thread_started) return;
     atomic_store(&stop_req, false);
@@ -470,6 +807,7 @@ void app_updater_start(void) {
     atomic_store(&games_updated, false);
     atomic_store(&checked_ok, false);
     atomic_store(&silent_check, true);
+    atomic_store(&install_after_check, true);
     atomic_store(&check_req, true);
     if (R_SUCCEEDED(threadCreate(&updater_thread, updater_worker, NULL, NULL, 128 * 1024, 0x35, 0))) {
         if (R_SUCCEEDED(threadStart(&updater_thread))) thread_started = true;
@@ -511,11 +849,20 @@ void app_updater_request_relaunch(void) { atomic_store(&relaunch_req, true); }
 void app_updater_finish(void) {
     if (atomic_load(&state) != UPDATER_READY_RESTART) return;
 
-    remove(NRO_DST_PATH);
+    const char *old_path = NRO_DST_PATH ".old";
+    remove(old_path);
+    if (rename(NRO_DST_PATH, old_path) != 0) {
+        app_log("Updater: failed to move the running amiipad.nro aside");
+        return;
+    }
+
     if (rename(NRO_TMP_PATH, NRO_DST_PATH) != 0) {
+        rename(old_path, NRO_DST_PATH);
         app_log("Updater: failed to replace amiipad.nro");
         return;
     }
+
+    remove(old_path);
 
     app_log("Updater: installed amiipad.nro %s", latest_ver);
     if (atomic_load(&relaunch_req) && envHasNextLoad()) envSetNextLoad(NRO_DST_PATH, NRO_DST_PATH);
@@ -528,6 +875,8 @@ void app_updater_stop(void) {}
 void app_updater_check_now(void) {}
 void app_updater_install_nro(void) {}
 void app_updater_prioritize_art(const char *id) { (void)id; }
+void app_updater_prioritize_cover(int game) { (void)game; }
+bool app_updater_cover_path(int game, char *out, unsigned size) { (void)game; (void)out; (void)size; return false; }
 UpdaterState app_updater_state(void) { return UPDATER_IDLE; }
 int app_updater_progress(void) { return 0; }
 const char *app_updater_latest_version(void) { return ""; }

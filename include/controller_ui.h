@@ -17,3 +17,6 @@ void controller_ui_set_game_search(const char *query);
 void controller_ui_set_dark(bool dark);
 void controller_ui_set_english(bool english);
 void controller_ui_show_welcome(void);
+/* Touch-only HOME and video capture for the remote console: HOS never hands the physical buttons to the app. */
+bool controller_ui_home_held(void);
+bool controller_ui_take_video(void);

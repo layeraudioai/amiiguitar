@@ -35,7 +35,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
+#include <sys/stat.h>
 
+#include "amiibo_gen.h"
 #include "amiibo_library.h"
 #include "controller_ui.h"
 #include "input_bus.h"
@@ -137,6 +140,8 @@ enum {
 static SDL_Texture *icons[IC_COUNT];
 
 static bool dark_mode, english_ui;
+static atomic_bool remote_home_held;
+static bool remote_video_req;
 static bool quit_flag, dirty = true, has_drawn, button_nav, game_picker, screen_off, welcome_open, restart_open;
 static bool was_touch, load_used, had_active_anim;
 static bool pending_edge_down, pending_edge_up;
@@ -179,6 +184,10 @@ static struct { SDL_Texture *tex; TTF_Font *font; char value[256]; int w, h; uin
 
 static const ThemePalette *T(void) { return dark_mode ? &THEME_DARK : &THEME_LIGHT; }
 static const char *L(const char *ru, const char *en) { return english_ui ? en : ru; }
+
+static const char *series_text(const AmiiboEntry *entry) {
+    return entry->series[0] ? entry->series : L("Добавленные", "Added");
+}
 
 /* --- Helpers --- */
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -466,7 +475,7 @@ static void filter_library(void) {
         if (tab_mode == 1 && !amiibo_entries[i].favorite) continue;
         if (search_query[0] &&
             !contains_ci(amiibo_entries[i].name, search_query) &&
-            !contains_ci(amiibo_entries[i].series, search_query)) continue;
+            !contains_ci(series_text(&amiibo_entries[i]), search_query)) continue;
         visible[visible_count++] = i;
     }
     if (visible_count > 1) qsort(visible, visible_count, sizeof(*visible), compare_entries);
@@ -546,8 +555,68 @@ static void move_selection(int delta) {
     }
 }
 
+static void show_toast(const char *text) {
+    snprintf(toast_text, sizeof(toast_text), "%s", text);
+    toast_active = true;
+    toast_at = SDL_GetTicks();
+    dirty = true;
+}
+
+static const char *library_error_text(AmiiboError error) {
+    static char skipped[96];
+    switch (error) {
+    case AMIIBO_ERROR_NOT_INSTALLED: return L("Библиотека amiibo не найдена", "Amiibo library not installed");
+    case AMIIBO_ERROR_TAG_MISSING: return L("Нет .bin для этой фигурки", "No .bin for this amiibo");
+    case AMIIBO_ERROR_TAG_SIZE: return L("Нужен .bin на 540 или 572 байта", "Needs a 540 or 572 byte .bin");
+    case AMIIBO_ERROR_TAG_MISMATCH: return L("ID в .bin не совпадает с фигуркой", "Tag ID does not match amiibo");
+    case AMIIBO_ERROR_SKIPPED_FILES:
+        snprintf(skipped, sizeof(skipped), "%s: %u", L("Пропущено файлов", "Skipped files"), amiibo_library_skipped());
+        return skipped;
+    default: return "";
+    }
+}
+
+static const char *dump_error_text(NfcDumpError error) {
+    switch (error) {
+    case NFC_DUMP_ERROR_NOT_AMIIBO: return L("Это не amiibo (нужен NTAG215)", "Not an amiibo (NTAG215)");
+    case NFC_DUMP_ERROR_BLANK: return L("Пустая или повреждённая метка", "Blank or invalid NTAG215");
+    case NFC_DUMP_ERROR_READ: return L("Держите amiibo на стике ровно", "Hold amiibo steady on stick");
+    default: return L("Ошибка чтения amiibo", "Amiibo read failed");
+    }
+}
+
+static bool ensure_tag_file(unsigned index) {
+    char path[600];
+    struct stat st;
+    if (amiibo_library_path(index, "bin", path, sizeof(path)) && stat(path, &st) == 0) return true;
+
+    uint8_t tag[AMIIBO_TAG_SIZE];
+    if (!amiibo_gen_random(amiibo_entries[index].id, tag)) {
+        show_toast(L("Нет ключей amiibo: запустите Lockpick_RCM", "No amiibo keys: run Lockpick_RCM"));
+        return false;
+    }
+
+    char saved_path[600] = {0};
+    bool already_existed = false;
+    if (!nfc_dumper_save(UI_CUSTOM, tag, amiibo_entries[index].id, amiibo_entries[index].name,
+                         saved_path, sizeof(saved_path), &already_existed)) {
+        show_toast(L("Не удалось сохранить .bin", "Failed to save .bin"));
+        return false;
+    }
+
+    amiibo_library_scan(UI_CUSTOM);
+
+    return true;
+}
+
 static void apply_entry(unsigned index) {
     if (index >= amiibo_count) return;
+    if (!ensure_tag_file(index)) {
+        ui_sound_play(UI_SFX_ERROR);
+        dirty = true;
+        return;
+    }
+
     if (amiibo_library_load(index)) {
         transfer_active = true;
         transfer_absorbed = false;
@@ -651,9 +720,9 @@ static SDL_Texture *game_cover(int game_index) {
     load_used = true;
     if (covers[slot].tex) SDL_DestroyTexture(covers[slot].tex);
     char path[256];
-    snprintf(path, sizeof(path), UI_ASSETS "/games/%d.png", game_index);
-    covers[slot].tex = IMG_LoadTexture(renderer, path);
+    covers[slot].tex = app_updater_cover_path(game_index, path, sizeof(path)) ? IMG_LoadTexture(renderer, path) : NULL;
     if (covers[slot].tex) SDL_SetTextureScaleMode(covers[slot].tex, SDL_ScaleModeBest);
+    else app_updater_prioritize_cover(game_index);
     covers[slot].occupied = true;
     covers[slot].game = game_index;
     covers[slot].used = SDL_GetTicks();
@@ -886,6 +955,8 @@ void controller_ui_gyro(float gx, float gy) {
 void controller_ui_touch_edges(bool down, int dx, int dy, bool up, int ux, int uy) {
     if (down) { pending_edge_down = true; edge_down_x = dx; edge_down_y = dy; }
     if (up)   { pending_edge_up = true;   edge_up_x = ux;   edge_up_y = uy; }
+    if (down && !button_nav && dy >= 648 && dx >= 360 && dx <= 510) atomic_store(&remote_home_held, true);
+    if (up || button_nav) atomic_store(&remote_home_held, false);
 }
 
 bool controller_ui_screen_off(void) { return screen_off; }
@@ -922,6 +993,17 @@ uint8_t controller_ui_buttons(void) {
 }
 
 bool controller_ui_quit(void) { return quit_flag; }
+
+bool controller_ui_home_held(void) {
+    return atomic_load(&remote_home_held);
+}
+
+bool controller_ui_take_video(void) {
+    bool requested = remote_video_req;
+    remote_video_req = false;
+
+    return requested;
+}
 
 static void restart_now(void) {
     app_updater_request_relaunch();
@@ -1058,7 +1140,20 @@ static void handle_tap(int sx, int sy, int ex, int ey) {
     /* Bottom dock: single centered clickable Mode Toggle pill ([В игру] / [В меню]) */
     if (sy >= 648 || ey >= 648) {
         int tx = (sy >= 648) ? sx : ex;
-        if (tx >= 480 && tx <= 800) {
+        if (!button_nav && tx >= 360 && tx <= 510) {
+            ui_sound_play(UI_SFX_SELECT);
+            dirty = true;
+            return;
+        }
+
+        if (!button_nav && tx >= 770 && tx <= 920) {
+            remote_video_req = true;
+            show_toast(L("Видео: последние 30 секунд", "Video: last 30 seconds"));
+            ui_sound_play(UI_SFX_SELECT);
+            return;
+        }
+
+        if (tx >= 530 && tx <= 750) {
             input_bus_toggle_menu();
             button_nav = input_bus_menu();
             ui_sound_play(UI_SFX_MODE);
@@ -1175,6 +1270,9 @@ bool controller_ui_input(uint64_t down, int x, int y, bool touched) {
     if (app_updater_take_art_ready()) {
         for (unsigned i = 0; i < PIC_CACHE; i++) {
             if (pictures[i].occupied && !pictures[i].tex) pictures[i].occupied = false;
+        }
+        for (unsigned i = 0; i < COVER_CACHE; i++) {
+            if (covers[i].occupied && !covers[i].tex) covers[i].occupied = false;
         }
         dirty = true;
     }
@@ -1328,7 +1426,7 @@ bool controller_ui_input(uint64_t down, int x, int y, bool touched) {
             nfc_dump_reading = false;
             ui_sound_play(UI_SFX_ERROR);
             snprintf(toast_text, sizeof(toast_text), "%s",
-                     dump.error[0] ? dump.error : L("Ошибка чтения amiibo", "Amiibo read failed"));
+                     dump_error_text(dump.error));
             toast_active = true;
             toast_at = now;
             dirty = true;
@@ -1948,14 +2046,14 @@ void controller_ui_draw(bool connected, bool ready) {
 
         draw_text_mid(f_normal, entry->name, sx + 222, sy + 346, p->ink, 1, 404);
         char sub[180];
-        snprintf(sub, sizeof(sub), "%s  ·  %u / %u", entry->series, selected + 1, visible_count);
+        snprintf(sub, sizeof(sub), "%s  ·  %u / %u", series_text(entry), selected + 1, visible_count);
         draw_text_mid(f_tiny, sub, sx + 222, sy + 378, p->muted, 1, 404);
 
         bool is_active = (amiibo_library_active() == (int)sel_idx);
         draw_glass_card(sx + 72, sy + 412, 300, 56, 28, false, true, 0.0f);
         int cta_cy = sy + 440;
-        if (*amiibo_library_error()) {
-            draw_text_mid(f_small, amiibo_library_error(), sx + 222, cta_cy, COL_WHITE, 1, 276);
+        if (amiibo_library_error() != AMIIBO_ERROR_NONE) {
+            draw_text_mid(f_small, library_error_text(amiibo_library_error()), sx + 222, cta_cy, COL_WHITE, 1, 276);
         } else if (is_active) {
             draw_text_mid(f_normal, L("Готово к чтению", "Ready to scan"), sx + 222, cta_cy, COL_WHITE, 1, 276);
         } else if (button_nav) {
@@ -2034,6 +2132,14 @@ void controller_ui_draw(bool connected, bool ready) {
         /* Pure touch button in Play mode (Capture belongs 1-to-1 to the connected console!) */
         draw_gamepad_icon(586, dock_cy, false, p->mint);
         draw_text_mid(f_small, L("В меню", "Menu"), 612, dock_cy, p->mint, 0, 110);
+
+        draw_glass_card(360, 662, 150, 46, 23, false, false, 0.0f);
+        draw_icon(IC_HOME, 392, dock_cy, 20, p->ink);
+        draw_text_mid(f_small, "HOME", 412, dock_cy, p->ink, 0, 90);
+
+        draw_glass_card(770, 662, 150, 46, 23, false, false, 0.0f);
+        fill_rounded(796, dock_cy - 7, 14, 14, 7, (SDL_Color){ 0xE5, 0x48, 0x4D, 0xFF });
+        draw_text_mid(f_small, L("Видео", "Video"), 818, dock_cy, p->ink, 0, 90);
     }
 
     /* 7) Game Picker Modal — every header item on cy = 104, footer on cy = 611 */

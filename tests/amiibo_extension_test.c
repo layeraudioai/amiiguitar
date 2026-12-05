@@ -31,7 +31,7 @@ int main(void) {
     assert(!strcmp(amiibo_entries[original].name,"New figure"));assert(amiibo_library_load(original));
     assert(amiibo_library_scan(directory)==2);assert(amiibo_count==original+1);
     char bad[650];snprintf(bad,sizeof(bad),"%s/Bad.bin",nested);write_file(bad,tag,100);
-    assert(amiibo_library_scan(directory)==2);assert(*amiibo_library_error());
+    assert(amiibo_library_scan(directory)==2);assert(amiibo_library_error()==AMIIBO_ERROR_SKIPPED_FILES);
     unlink(bad);unlink(extra);rmdir(nested);unlink(path);unlink(meta);rmdir(directory);
     puts("PASS: SD overrides, 572-byte tags, UTF-8 metadata path, nested additions, deduplication, invalid-file rejection, active tag preserved on failure");
 }

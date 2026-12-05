@@ -20,13 +20,13 @@
 #include "input_gate.h"
 #include "input_bus.h"
 #include "nfc_access.h"
-#include "nfc_mcu.h"
 #include "nfc_dumper.h"
 #include "app_updater.h"
 extern uint8_t port_identity[6];
 extern atomic_bool port_connected;
 void port_hid_shutdown(void);
 static atomic_bool ready,quit,worker_done;
+static atomic_uint_fast64_t capture_until_ms;
 static bool home_blocked,hidsys_open,home_active,capture_active,capture_routed,lbl_open,psm_open;
 static atomic_uint battery_byte_atomic;
 static HidSixAxisSensorHandle sa_handheld,sa_fullkey,sa_joydual[2];
@@ -62,8 +62,24 @@ static int16_t clamp_i16(float v) {
     return (int16_t)v;
 }
 
+static uint64_t now_ms(void){return armTicksToNs(armGetSystemTick())/1000000ULL;}
+/* While Capture is routed to the app, HOS reports a short press only as an applet message; it becomes a Capture pulse
+ * for the remote console. HOME and long Capture never reach the app, so the Play screen offers touch buttons for them. */
+static bool amiipad_main_loop(void) {
+    u32 msg=0;
+    if(R_FAILED(appletGetMessage(&msg)))return true;
+    if(msg==AppletMessage_CaptureButtonShortPressed) {
+        atomic_store(&capture_until_ms,now_ms()+120);
+        return true;
+    }
+
+    return appletProcessMessage(msg);
+}
 static bool read_active_sixaxis(HidSixAxisSensorState *out) {
     u32 style = padGetStyleSet(&pad);
+    /* Handheld first: a virtual or idle Pro Controller on No1 must not shadow the console's own IMU */
+    if ((style & HidNpadStyleTag_NpadHandheld) && sa_handheld_ok && hidGetSixAxisSensorStates(sa_handheld, out, 1) > 0)
+        return true;
     if ((style & HidNpadStyleTag_NpadFullKey) && sa_fullkey_ok && hidGetSixAxisSensorStates(sa_fullkey, out, 1) > 0)
         return true;
     if ((style & HidNpadStyleTag_NpadJoyDual) && sa_joydual_ok) {
@@ -81,9 +97,6 @@ static void update_input(void) {
     HidTouchScreenState touch={0};hidGetTouchScreenStates(&touch,1);
     static int tx,ty;
     if(touch.count){tx=touch.touches[0].x;ty=touch.touches[0].y;}
-    HidHomeButtonState home={0};HidCaptureButtonState capture={0};
-    if(home_active)hidGetHomeButtonStates(&home,1);
-    if(capture_active)hidGetCaptureButtonStates(&capture,1);
     float gx=0.0f,gy=0.0f;
     HidSixAxisSensorState sa={0};
     bool have_sa=read_active_sixaxis(&sa);
@@ -132,9 +145,10 @@ static void update_input(void) {
     if(k&HidNpadButton_Left)b[2]|=8;
     if(k&HidNpadButton_L)b[2]|=0x40;
     if(k&HidNpadButton_ZL)b[2]|=0x80;
-    /* Pure 1-to-1 passthrough in Play mode: short & long HOME and Capture (screenshots + 30s video!) */
-    if(!blocked && home.buttons)b[1]|=0x10;
-    if(!blocked && capture.buttons)b[1]|=0x20;
+    /* Play mode: HOME from the touch button (held while touched), Capture from the short-press message or the Video button */
+    uint64_t pulse_now=now_ms();
+    if(!blocked && controller_ui_home_held())b[1]|=0x10;
+    if(!blocked && pulse_now<atomic_load(&capture_until_ms))b[1]|=0x20;
     HidAnalogStickState zero={0};
     pack_stick(s,blocked?zero:left);
     pack_stick(s+3,blocked?zero:right);
@@ -145,12 +159,15 @@ static void update_input(void) {
     state->right_stick_x=s[3]|((s[4]&15)<<8);state->right_stick_y=(s[4]>>4)|(s[5]<<4);
     if(!blocked && have_sa) {
         /* Translate Switch Handheld/Joy-Con SixAxis to Switch Pro Controller IMU frame */
-        state->accel_x=clamp_i16(sa.acceleration.y * 4096.0f);
-        state->accel_y=clamp_i16(-sa.acceleration.x * 4096.0f);
+        /* npad frame (x right, y forward, z up; accel = gravity vector) to Pro Controller sensor frame
+         * (x forward, y left, z up; accel = reaction force), derived from SDL_hidapi_switch.c SendSensorUpdate.
+         * Scale matches the factory calibration in SPI: 4096 LSB per G, 936/13371 dps per LSB (1.0 = one turn per second). */
+        state->accel_x=clamp_i16(-sa.acceleration.y * 4096.0f);
+        state->accel_y=clamp_i16(sa.acceleration.x * 4096.0f);
         state->accel_z=clamp_i16(-sa.acceleration.z * 4096.0f);
-        state->gyro_x=clamp_i16(sa.angular_velocity.y * 5129.0f);
-        state->gyro_y=clamp_i16(-sa.angular_velocity.x * 5129.0f);
-        state->gyro_z=clamp_i16(-sa.angular_velocity.z * 5129.0f);
+        state->gyro_x=clamp_i16(sa.angular_velocity.y * 5143.0f);
+        state->gyro_y=clamp_i16(-sa.angular_velocity.x * 5143.0f);
+        state->gyro_z=clamp_i16(sa.angular_velocity.z * 5143.0f);
         state->imu_valid=true;
     } else {
         state->imu_valid=false;
@@ -255,22 +272,21 @@ int main(int argc,char **argv) {
     /* Never intercept HOME or Capture while in Menu mode; dynamically intercept ONLY in Play mode! */
     home_blocked=false;capture_routed=false;
     controller_ui_draw(false,false);
-    appletSetAutoSleepDisabled(true);remove("sdmc:/switch/amiipad/stop");
+    appletSetAutoSleepDisabled(true);appletLockExit();appletSetFocusHandlingMode(AppletFocusHandlingMode_NoSuspend);remove("sdmc:/switch/amiipad/stop");
     Thread worker;
     Result rc=threadCreate(&worker,bluetooth_worker,NULL,NULL,128*1024,0x2b,1);
     bool created=R_SUCCEEDED(rc),started=false;
     if(created){rc=threadStart(&worker);started=R_SUCCEEDED(rc);}
     bool backlight_off=false;
     if(started) {
-        while(appletMainLoop() && !worker_done && !quit) {
+        while(amiipad_main_loop() && !worker_done && !quit) {
             UiInput input=input_bus_take();
             controller_ui_axes(input.lx,input.ly,input.rx,input.ry);
             controller_ui_gyro(input.gx,input.gy);
             controller_ui_touch_edges(input.touch_down,input.down_x,input.down_y,input.touch_up,input.up_x,input.up_y);
             controller_ui_input(input.down,input.tx,input.ty,input.touched);
-            nfc_access_lock();nfc_diagnostics_t nfc_game=nfc_diagnostics();nfc_access_unlock();
-            bool game_scanning=nfc_game.power==4 && nfc_game.poll!=0;
-            nfc_dumper_set_enabled(ready && (input_bus_menu() || game_scanning));
+            if(controller_ui_take_video())atomic_store(&capture_until_ms,now_ms()+1500);
+            nfc_dumper_set_enabled(ready);
             bool want_play = !input_bus_menu();
             if(home_active && want_play!=home_blocked) {
                 if(want_play) home_blocked=R_SUCCEEDED(appletBeginBlockingHomeButtonShortAndLongPressed(0));
@@ -318,5 +334,5 @@ int main(int argc,char **argv) {
     if(home_blocked)appletEndBlockingHomeButtonShortAndLongPressed();
     if(hidsys_open)hidsysExit();
     appletSetAutoSleepDisabled(false);app_log("Bluetooth restored.");
-    controller_ui_exit();romfsExit();app_updater_finish();return 0;
+    controller_ui_exit();romfsExit();app_updater_finish();appletUnlockExit();return 0;
 }

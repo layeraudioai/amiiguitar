@@ -42,12 +42,19 @@
 #include <string.h>
 #include "esp_log.h"
 #include "esp_bt_defs.h"
+#include "btstack_run_loop.h"
 
 static const char *TAG = "PROTO";
 
 /* Estado del módulo */
 static stream_mode_t s_stream_mode = STREAM_MODE_0x30;
-static uint8_t       s_timer       = 0x00;
+
+/* The report timer counts 5 ms steps like an official Pro Controller (3 per report at 15 ms);
+ * the console uses it to place the three IMU samples in time. */
+static uint8_t report_timer(void)
+{
+    return (uint8_t)((btstack_run_loop_get_time_ms() / 5u) & 0xFFu);
+}
 static bool          s_stream_enabled;
 static uint32_t      s_last_reply_ms;
 
@@ -70,9 +77,8 @@ static void send_subcmd_reply(uint8_t subcmd_id,
     uint8_t report[INPUT_REPORT_SIZE];
     controller_state_t *state = controller_state_get();
 
-    input_report_build_0x21(report, s_timer, state,
+    input_report_build_0x21(report, report_timer(), state,
                              subcmd_id, payload, payload_len);
-    s_timer = (s_timer + 1) & 0xFF;
 
     ESP_LOGD(TAG, "Reply 0x21 subcmd=0x%02X timer=0x%02X ack=0x%02X len=%u",
              subcmd_id, report[1], report[13], (unsigned int)sizeof(report));
@@ -220,7 +226,7 @@ static void handle_subcmd_38_home_light(void)
 /** Subcmd 0x40: Enable/Disable IMU */
 static void handle_subcmd_40_imu(uint8_t arg)
 {
-    ESP_LOGI(TAG, "Subcmd 0x40 -> IMU %s", arg ? "ON" : "OFF");
+    ESP_LOGI(TAG, "Subcmd 0x40 -> IMU mode %u", (unsigned)arg);
     send_subcmd_reply(0x40, NULL, 0);
 }
 
@@ -329,7 +335,6 @@ void switch_proto_init(void)
     nfc_reset();
     /* El Pro Controller transmite el reporte completo desde la conexión. */
     s_stream_mode = STREAM_MODE_0x30;
-    s_timer       = 0x00;
     s_stream_enabled = false;
     ESP_LOGI(TAG, "Protocolo Switch inicializado");
 }
@@ -390,9 +395,7 @@ stream_mode_t switch_proto_get_stream_mode(void)
 
 uint8_t switch_proto_next_timer(void)
 {
-    uint8_t t = s_timer;
-    s_timer = (s_timer + 1) & 0xFF;
-    return t;
+    return report_timer();
 }
 
 bool switch_proto_stream_enabled(void)

@@ -15,6 +15,8 @@ void app_updater_stop(void);
 void app_updater_check_now(void);
 void app_updater_install_nro(void);
 void app_updater_prioritize_art(const char *amiibo_id);
+void app_updater_prioritize_cover(int game);
+bool app_updater_cover_path(int game, char *out, unsigned size);
 UpdaterState app_updater_state(void);
 int app_updater_progress(void);
 const char *app_updater_latest_version(void);

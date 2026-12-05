@@ -25,15 +25,15 @@ static void set_state_reading(int pct) {
     mutexLock(&dump_mutex);
     dump_status.state = NFC_DUMP_READING;
     dump_status.progress = pct;
-    dump_status.error[0] = 0;
+    dump_status.error = NFC_DUMP_ERROR_NONE;
     mutexUnlock(&dump_mutex);
 }
 
-static void set_state_error(const char *msg) {
+static void set_state_error(NfcDumpError error) {
     mutexLock(&dump_mutex);
     dump_status.state = NFC_DUMP_ERROR;
     dump_status.progress = 0;
-    snprintf(dump_status.error, sizeof(dump_status.error), "%s", msg ? msg : "Read failed");
+    dump_status.error = error;
     mutexUnlock(&dump_mutex);
 }
 
@@ -47,7 +47,7 @@ static void set_state_done(const uint8_t data[540], const NfcTagUid *uid) {
         snprintf(dump_status.id + 2 * i, 3, "%02x", data[84 + i]);
     dump_status.id[16] = 0;
     dump_status.progress = 100;
-    dump_status.error[0] = 0;
+    dump_status.error = NFC_DUMP_ERROR_NONE;
     dump_status.state = NFC_DUMP_DONE;
     mutexUnlock(&dump_mutex);
 }
@@ -204,7 +204,7 @@ static void nfc_dumper_worker(void *arg) {
 
                     if (info.tag_type != NfcTagType_Type2) {
                         app_log("NFC dumper: unsupported tag type 0x%X", info.tag_type);
-                        set_state_error("Not an amiibo (NTAG215)");
+                        set_state_error(NFC_DUMP_ERROR_NOT_AMIIBO);
                     } else {
                         set_state_reading(5);
                         uint8_t dump[540];
@@ -216,13 +216,13 @@ static void nfc_dumper_worker(void *arg) {
                                 if (dump[84 + i] != 0xFF) all_ff = false;
                             }
                             if (all_zero || all_ff) {
-                                set_state_error("Blank or invalid NTAG215");
+                                set_state_error(NFC_DUMP_ERROR_BLANK);
                             } else {
                                 app_log("NFC dumper: read 540B OK");
                                 set_state_done(dump, &info.uid);
                             }
                         } else {
-                            set_state_error("Hold amiibo steady on stick");
+                            set_state_error(NFC_DUMP_ERROR_READ);
                             /* Allow immediate retry without removing if read failed */
                             last_uid_len = 0;
                         }
@@ -291,7 +291,7 @@ void nfc_dumper_poll(NfcDumpStatus *out) {
     if (dump_status.state == NFC_DUMP_DONE || dump_status.state == NFC_DUMP_ERROR) {
         dump_status.state = NFC_DUMP_IDLE;
         dump_status.progress = 0;
-        dump_status.error[0] = 0;
+        dump_status.error = NFC_DUMP_ERROR_NONE;
     }
     mutexUnlock(&dump_mutex);
 }
