@@ -4,6 +4,16 @@ Turn a CFW Nintendo Switch (v1, v2, OLED, or Lite) into a wireless **Switch Pro 
 
 Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, **Linux**, and **Steam Deck** — no PC, dongle, or ESP32 required.
 
+## Screenshots
+
+| Dark Theme & 3D Acrylic Standee | Light Theme |
+| :---: | :---: |
+| ![Dark Theme](docs/screenshots/main-dark.png) | ![Light Theme](docs/screenshots/main-light.png) |
+
+| Game Compatibility Filter (4×2 Covers) | Virtual NFC Beam Animation |
+| :---: | :---: |
+| ![Game Filter](docs/screenshots/games-grid.png) | ![NFC Transfer](docs/screenshots/nfc-transfer.png) |
+
 ---
 
 ## Features
