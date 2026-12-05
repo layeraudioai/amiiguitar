@@ -31,10 +31,11 @@ Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, *
   - **Screen-off** button for distraction-free play.
 - **Physical amiibo reader & auto-dump (v1.1.0):**
   - Tap any physical amiibo to the right stick (Switch Lite or attached right Joy-Con) at any time — Amiipad reads the 540-byte NTAG215 dump directly via `nfc:sys`, names it automatically, and saves it to `sdmc:/switch/amiipad/amiibo/` (no `key_retail.bin` needed).
-  - In **Play** mode, tapping a physical amiibo also sends it straight into the connected game over Bluetooth.
-- **Lean binary (~10 MB) + On-Demand Updates:**
+  - In **Play** mode, the reader turns on only while the game is waiting for an amiibo, so gyro stays clean during normal play. A tapped amiibo goes straight into the game.
+- **Lean binary (~10 MB) + Updates:**
   - Background priority artwork cache (`sdmc:/switch/amiipad/cache/amiibo/`).
-  - Manual **Update** button syncs the latest Switch / Switch 2 game compatibility list from AmiiboAPI and checks GitHub Releases for newer `amiipad.nro` builds.
+  - On launch, Amiipad syncs the Switch / Switch 2 game compatibility list from AmiiboAPI and checks GitHub Releases in the background.
+  - **Update** downloads a newer `amiipad.nro` and offers to restart into it.
 
 ---
 

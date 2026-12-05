@@ -6,7 +6,7 @@ typedef enum {
     UPDATER_CHECKING,
     UPDATER_AVAILABLE,    /* New amiipad.nro release available */
     UPDATER_DOWNLOADING,  /* Downloading new amiipad.nro */
-    UPDATER_READY_RESTART,/* New amiipad.nro installed; takes effect on restart */
+    UPDATER_READY_RESTART,/* New amiipad.nro downloaded; replaces the running file on exit */
     UPDATER_ERROR
 } UpdaterState;
 
@@ -22,3 +22,7 @@ bool app_updater_take_games_updated(void);
 bool app_updater_take_checked_ok(void);
 bool app_updater_take_offline_error(void);
 bool app_updater_take_art_ready(void);
+bool app_updater_take_installed(void);
+bool app_updater_take_install_failed(void);
+void app_updater_request_relaunch(void);
+void app_updater_finish(void);

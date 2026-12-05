@@ -17,7 +17,7 @@
 #include "amiibo_library.h"
 #include "nx_bt.h"
 
-#define CURRENT_VERSION "1.0.0"
+#define CURRENT_VERSION APP_VERSION_STR
 #define AMIIBO_GAMES_URL "https://raw.githubusercontent.com/N3evin/AmiiboAPI/master/database/games_info.json"
 #define AMIIBO_IMG_FMT "https://raw.githubusercontent.com/N3evin/AmiiboAPI/master/images/icon_%.*s-%s.png"
 #define ART_CACHE_DIR "sdmc:/switch/amiipad/cache/amiibo"
@@ -38,6 +38,11 @@ static atomic_bool games_updated = false;
 static atomic_bool checked_ok = false;
 static atomic_bool offline_error = false;
 static atomic_bool art_ready = false;
+static atomic_bool silent_check = false;
+static atomic_bool install_after_check = false;
+static atomic_bool installed = false;
+static atomic_bool install_failed = false;
+static atomic_bool relaunch_req = false;
 static atomic_flag prio_lock = ATOMIC_FLAG_INIT;
 #define PRIO_MAX 16
 static char prio_ids[PRIO_MAX][17];
@@ -312,12 +317,10 @@ static void download_nro_release(void) {
         }
     }
     if (valid) {
-        remove(NRO_DST_PATH);
-        if (rename(NRO_TMP_PATH, NRO_DST_PATH) == 0) {
-            atomic_store(&state, UPDATER_READY_RESTART);
-            app_log("Updater: installed amiipad.nro %s", latest_ver);
-            return;
-        }
+        atomic_store(&state, UPDATER_READY_RESTART);
+        atomic_store(&installed, true);
+        app_log("Updater: downloaded amiipad.nro %s", latest_ver);
+        return;
     }
     remove(NRO_TMP_PATH);
     atomic_store(&state, UPDATER_ERROR);
@@ -391,20 +394,26 @@ static void updater_worker(void *arg) {
         if (atomic_exchange(&check_req, false)) {
             net_fails = 0; cooldown_ticks = 0;
             atomic_store(&state, UPDATER_CHECKING);
+            bool silent = atomic_exchange(&silent_check, false);
             bool ok1 = sync_games_database();
             bool ok2 = !atomic_load(&stop_req) ? check_nro_release() : true;
             if (!ok1 && !ok2 && !atomic_load(&stop_req)) {
                 atomic_store(&state, UPDATER_IDLE);
-                atomic_store(&offline_error, true);
+                if (!silent) atomic_store(&offline_error, true);
             } else if (atomic_load(&state) == UPDATER_CHECKING) {
                 atomic_store(&state, UPDATER_IDLE);
-                if (!atomic_load(&games_updated)) atomic_store(&checked_ok, true);
+                if (!silent && !atomic_load(&games_updated)) atomic_store(&checked_ok, true);
+            }
+
+            if (atomic_exchange(&install_after_check, false) && atomic_load(&state) == UPDATER_AVAILABLE) {
+                download_nro_release();
+                if (atomic_load(&state) == UPDATER_ERROR) atomic_store(&install_failed, true);
             }
             continue;
         }
         if (atomic_exchange(&install_req, false) && atomic_load(&state) == UPDATER_AVAILABLE) {
             download_nro_release();
-            if (atomic_load(&state) == UPDATER_ERROR) atomic_store(&offline_error, true);
+            if (atomic_load(&state) == UPDATER_ERROR) atomic_store(&install_failed, true);
             continue;
         }
 
@@ -460,6 +469,8 @@ void app_updater_start(void) {
     atomic_store(&install_req, false);
     atomic_store(&games_updated, false);
     atomic_store(&checked_ok, false);
+    atomic_store(&silent_check, true);
+    atomic_store(&check_req, true);
     if (R_SUCCEEDED(threadCreate(&updater_thread, updater_worker, NULL, NULL, 128 * 1024, 0x35, 0))) {
         if (R_SUCCEEDED(threadStart(&updater_thread))) thread_started = true;
         else threadClose(&updater_thread);
@@ -476,7 +487,10 @@ void app_updater_stop(void) {
 
 void app_updater_check_now(void) {
     UpdaterState s = (UpdaterState)atomic_load(&state);
-    if (s == UPDATER_IDLE || s == UPDATER_ERROR) atomic_store(&check_req, true);
+    if (s == UPDATER_IDLE || s == UPDATER_ERROR) {
+        atomic_store(&install_after_check, true);
+        atomic_store(&check_req, true);
+    }
 }
 
 void app_updater_install_nro(void) {
@@ -490,6 +504,22 @@ bool app_updater_take_games_updated(void) { return atomic_exchange(&games_update
 bool app_updater_take_checked_ok(void) { return atomic_exchange(&checked_ok, false); }
 bool app_updater_take_offline_error(void) { return atomic_exchange(&offline_error, false); }
 bool app_updater_take_art_ready(void) { return atomic_exchange(&art_ready, false); }
+bool app_updater_take_installed(void) { return atomic_exchange(&installed, false); }
+bool app_updater_take_install_failed(void) { return atomic_exchange(&install_failed, false); }
+void app_updater_request_relaunch(void) { atomic_store(&relaunch_req, true); }
+
+void app_updater_finish(void) {
+    if (atomic_load(&state) != UPDATER_READY_RESTART) return;
+
+    remove(NRO_DST_PATH);
+    if (rename(NRO_TMP_PATH, NRO_DST_PATH) != 0) {
+        app_log("Updater: failed to replace amiipad.nro");
+        return;
+    }
+
+    app_log("Updater: installed amiipad.nro %s", latest_ver);
+    if (atomic_load(&relaunch_req) && envHasNextLoad()) envSetNextLoad(NRO_DST_PATH, NRO_DST_PATH);
+}
 
 #else
 /* Host / preview stub */
@@ -505,4 +535,8 @@ bool app_updater_take_games_updated(void) { return false; }
 bool app_updater_take_checked_ok(void) { return false; }
 bool app_updater_take_offline_error(void) { return false; }
 bool app_updater_take_art_ready(void) { return false; }
+bool app_updater_take_installed(void) { return false; }
+bool app_updater_take_install_failed(void) { return false; }
+void app_updater_request_relaunch(void) {}
+void app_updater_finish(void) {}
 #endif

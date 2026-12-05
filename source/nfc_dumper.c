@@ -16,6 +16,7 @@ extern void app_log(const char *fmt, ...);
 static Thread dump_thread;
 static bool dump_thread_created = false;
 static atomic_bool dump_stop = false;
+static atomic_bool dump_enabled = false;
 static Mutex dump_mutex;
 static bool dump_mutex_init = false;
 static NfcDumpStatus dump_status;
@@ -113,6 +114,12 @@ static bool uid_equals(const NfcTagUid *a, const uint8_t *b, uint8_t b_len) {
 
 static void nfc_dumper_worker(void *arg) {
     (void)arg;
+    while (!atomic_load(&dump_stop) && !atomic_load(&dump_enabled)) {
+        svcSleepThread(100000000ULL);
+    }
+
+    if (atomic_load(&dump_stop)) return;
+
     Result rc = nfcInitialize(NfcServiceType_System);
     if (R_FAILED(rc)) {
         app_log("NFC dumper: nfcInitialize(System) failed: %08X", rc);
@@ -136,6 +143,17 @@ static void nfc_dumper_worker(void *arg) {
     uint8_t last_uid_len = 0;
 
     while (!atomic_load(&dump_stop)) {
+        if (!atomic_load(&dump_enabled)) {
+            if (detecting) {
+                nfcStopDetection(&active_handle);
+                detecting = false;
+            }
+
+            last_uid_len = 0;
+            svcSleepThread(100000000ULL);
+            continue;
+        }
+
         if (!have_device) {
             NfcDeviceHandle handles[8];
             s32 count = 0;
@@ -238,6 +256,7 @@ void nfc_dumper_start(void) {
     }
     memset(&dump_status, 0, sizeof(dump_status));
     atomic_store(&dump_stop, false);
+    atomic_store(&dump_enabled, false);
     Result rc = threadCreate(&dump_thread, nfc_dumper_worker, NULL, NULL, 64 * 1024, 0x35, 2);
     if (R_SUCCEEDED(rc)) {
         if (R_SUCCEEDED(threadStart(&dump_thread))) {
@@ -255,6 +274,10 @@ void nfc_dumper_stop(void) {
         threadClose(&dump_thread);
         dump_thread_created = false;
     }
+}
+
+void nfc_dumper_set_enabled(bool enabled) {
+    atomic_store(&dump_enabled, enabled);
 }
 
 void nfc_dumper_poll(NfcDumpStatus *out) {
@@ -277,6 +300,7 @@ void nfc_dumper_poll(NfcDumpStatus *out) {
 /* Host stubs for unit & UI preview tests */
 void nfc_dumper_start(void) {}
 void nfc_dumper_stop(void) {}
+void nfc_dumper_set_enabled(bool enabled) { (void)enabled; }
 void nfc_dumper_poll(NfcDumpStatus *out) {
     if (out) memset(out, 0, sizeof(*out));
 }

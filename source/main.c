@@ -20,6 +20,7 @@
 #include "input_gate.h"
 #include "input_bus.h"
 #include "nfc_access.h"
+#include "nfc_mcu.h"
 #include "nfc_dumper.h"
 #include "app_updater.h"
 extern uint8_t port_identity[6];
@@ -229,7 +230,7 @@ int main(int argc,char **argv) {
     mkdir("sdmc:/switch/amiipad/cache/amiibo", 0777);
     mkdir("sdmc:/switch/amiipad/cache/games", 0777);
     FILE *init_log=fopen("sdmc:/switch/amiipad/amiipad.log","w");if(init_log)fclose(init_log);
-    app_log("Amiipad v1.1.0 - Universal Switch Pro + NFC + IMU");
+    app_log("Amiipad v" APP_VERSION_STR " - Universal Switch Pro + NFC + IMU");
     padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);hidInitializeTouchScreen();
     /* Open SixAxis sensors for Handheld (Lite/v1/v2/OLED), Pro Controller, and detached Dual Joy-Con */
     if(R_SUCCEEDED(hidGetSixAxisSensorHandles(&sa_handheld,1,HidNpadIdType_Handheld,HidNpadStyleTag_NpadHandheld)))
@@ -267,6 +268,9 @@ int main(int argc,char **argv) {
             controller_ui_gyro(input.gx,input.gy);
             controller_ui_touch_edges(input.touch_down,input.down_x,input.down_y,input.touch_up,input.up_x,input.up_y);
             controller_ui_input(input.down,input.tx,input.ty,input.touched);
+            nfc_access_lock();nfc_diagnostics_t nfc_game=nfc_diagnostics();nfc_access_unlock();
+            bool game_scanning=nfc_game.power==4 && nfc_game.poll!=0;
+            nfc_dumper_set_enabled(ready && (input_bus_menu() || game_scanning));
             bool want_play = !input_bus_menu();
             if(home_active && want_play!=home_blocked) {
                 if(want_play) home_blocked=R_SUCCEEDED(appletBeginBlockingHomeButtonShortAndLongPressed(0));
@@ -314,5 +318,5 @@ int main(int argc,char **argv) {
     if(home_blocked)appletEndBlockingHomeButtonShortAndLongPressed();
     if(hidsys_open)hidsysExit();
     appletSetAutoSleepDisabled(false);app_log("Bluetooth restored.");
-    controller_ui_exit();romfsExit();return 0;
+    controller_ui_exit();romfsExit();app_updater_finish();return 0;
 }

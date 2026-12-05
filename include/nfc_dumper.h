@@ -24,6 +24,10 @@ typedef struct {
 void nfc_dumper_start(void);
 void nfc_dumper_stop(void);
 
+/* Polling switches the right stick NFC MCU into 60 Hz report mode and degrades the IMU,
+ * so the reader runs only while the caller enables it. */
+void nfc_dumper_set_enabled(bool enabled);
+
 /* Non-blocking snapshot of current state. When state is DONE or ERROR,
  * calling nfc_dumper_poll() consumes that event and resets internal state to IDLE. */
 void nfc_dumper_poll(NfcDumpStatus *out);

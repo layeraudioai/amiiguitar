@@ -137,7 +137,7 @@ enum {
 static SDL_Texture *icons[IC_COUNT];
 
 static bool dark_mode, english_ui;
-static bool quit_flag, dirty = true, has_drawn, button_nav, game_picker, screen_off, welcome_open;
+static bool quit_flag, dirty = true, has_drawn, button_nav, game_picker, screen_off, welcome_open, restart_open;
 static bool was_touch, load_used, had_active_anim;
 static bool pending_edge_down, pending_edge_up;
 static int edge_down_x, edge_down_y, edge_up_x, edge_up_y;
@@ -923,6 +923,19 @@ uint8_t controller_ui_buttons(void) {
 
 bool controller_ui_quit(void) { return quit_flag; }
 
+static void restart_now(void) {
+    app_updater_request_relaunch();
+    restart_open = false;
+    quit_flag = true;
+    ui_sound_play(UI_SFX_SELECT);
+}
+
+static void close_restart(void) {
+    restart_open = false;
+    ui_sound_play(UI_SFX_BACK);
+    dirty = true;
+}
+
 /* --- Touch dispatch (ALWAYS active in library, even while buttons control the console!) --- */
 static void handle_tap(int sx, int sy, int ex, int ey) {
     (void)ey;
@@ -941,6 +954,13 @@ static void handle_tap(int sx, int sy, int ex, int ey) {
         if (wf) { fputs("1\n", wf); fclose(wf); }
         ui_sound_play(UI_SFX_SELECT);
         dirty = true;
+        return;
+    }
+
+    if (restart_open) {
+        if (hit(sx, sy, 652, 432, 226, 56)) restart_now();
+        else close_restart();
+
         return;
     }
 
@@ -1001,7 +1021,8 @@ static void handle_tap(int sx, int sy, int ex, int ey) {
         int ty = (sy < 78) ? sy : ey;
         if (hit(tx, ty, 616, 0, 142, 76)) {
             UpdaterState ust = app_updater_state();
-            if (ust == UPDATER_AVAILABLE) app_updater_install_nro();
+            if (ust == UPDATER_READY_RESTART) restart_open = true;
+            else if (ust == UPDATER_AVAILABLE) app_updater_install_nro();
             else if (ust == UPDATER_IDLE || ust == UPDATER_ERROR) app_updater_check_now();
             ui_sound_play(UI_SFX_SELECT);
             dirty = true;
@@ -1183,6 +1204,18 @@ bool controller_ui_input(uint64_t down, int x, int y, bool touched) {
         dirty = true;
     }
 
+    if (app_updater_take_installed()) {
+        restart_open = true;
+        ui_sound_play(UI_SFX_FAVORITE);
+        dirty = true;
+    } else if (app_updater_take_install_failed()) {
+        snprintf(toast_text, sizeof(toast_text), "%s", L("Не удалось скачать обновление", "Update download failed"));
+        toast_active = true;
+        toast_at = now;
+        ui_sound_play(UI_SFX_ERROR);
+        dirty = true;
+    }
+
     /* Poll NFC completion from Bluetooth worker under lock */
     if (amiibo_library_active() >= 0) {
         nfc_access_lock();
@@ -1340,6 +1373,13 @@ bool controller_ui_input(uint64_t down, int x, int y, bool touched) {
             ui_sound_play(UI_SFX_SELECT);
             dirty = true;
         }
+        return button_nav;
+    }
+
+    if (restart_open) {
+        if (down & HidNpadButton_A) restart_now();
+        else if (down & HidNpadButton_B) close_restart();
+
         return button_nav;
     }
 
@@ -1787,7 +1827,7 @@ void controller_ui_draw(bool connected, bool ready) {
     if (ust == UPDATER_CHECKING) snprintf(ub, sizeof(ub), "...");
     else if (ust == UPDATER_AVAILABLE) snprintf(ub, sizeof(ub), "%s", app_updater_latest_version());
     else if (ust == UPDATER_DOWNLOADING) snprintf(ub, sizeof(ub), "%d%%", app_updater_progress());
-    else if (ust == UPDATER_READY_RESTART) snprintf(ub, sizeof(ub), "%s", L("Готово", "Done"));
+    else if (ust == UPDATER_READY_RESTART) snprintf(ub, sizeof(ub), "%s", L("Перезапуск", "Restart"));
     else snprintf(ub, sizeof(ub), "%s", L("Обновить", "Update"));
     draw_text_mid(f_tiny, ub, 664, top_cy,
                   (ust == UPDATER_AVAILABLE || ust == UPDATER_READY_RESTART) ? p->mint : p->ink, 0, 80);
@@ -2171,6 +2211,29 @@ void controller_ui_draw(bool connected, bool ready) {
         fill_rounded(gx0, 522, 24, 24, 12, COL_WHITE);
         draw_text_mid(f_tiny, "A", gx0 + 12, 533, p->aqua_deep, 1, 20);
         draw_text_mid(f_normal, go, gx0 + 34, 534, COL_WHITE, 0, 160);
+    }
+
+    if (restart_open) {
+        fill_rounded(0, 0, SCREEN_W, SCREEN_H, 0, p->modal_dim);
+        draw_glass_card(380, 230, 520, 280, 28, false, false, 0.0f);
+        draw_icon(IC_RELOAD, 640, 286, 34, p->mint);
+        draw_text_mid(f_normal, L("Обновление установлено", "Update installed"), 640, 342, p->ink, 1, 460);
+        char rsub[96];
+        snprintf(rsub, sizeof(rsub), "%s %s", L("Перезапустите Amiipad, чтобы открыть", "Restart Amiipad to open"), app_updater_latest_version());
+        draw_text_mid(f_small, rsub, 640, 384, p->muted, 1, 460);
+
+        const char *r_label[2] = { L("Позже", "Later"), L("Перезапустить", "Restart") };
+        const char *r_key[2] = { "B", "A" };
+        for (int i = 0; i < 2; i++) {
+            int bx = i == 0 ? 402 : 652;
+            draw_glass_card(bx, 432, 226, 56, 28, false, i == 1, 0.0f);
+            int tw = 0, th = 0;
+            TTF_SizeUTF8(f_small, r_label[i], &tw, &th);
+            int kx = bx + 113 - (24 + 10 + tw) / 2;
+            fill_rounded(kx, 448, 24, 24, 12, i == 1 ? COL_WHITE : p->muted);
+            draw_text_mid(f_tiny, r_key[i], kx + 12, 459, i == 1 ? p->aqua_deep : COL_WHITE, 1, 20);
+            draw_text_mid(f_small, r_label[i], kx + 34, 460, i == 1 ? COL_WHITE : p->ink, 0, 170);
+        }
     }
 
 #ifdef UI_PREVIEW
