@@ -20,6 +20,7 @@
 #include "input_gate.h"
 #include "input_bus.h"
 #include "nfc_access.h"
+#include "nfc_dumper.h"
 #include "app_updater.h"
 extern uint8_t port_identity[6];
 extern atomic_bool port_connected;
@@ -228,7 +229,7 @@ int main(int argc,char **argv) {
     mkdir("sdmc:/switch/amiipad/cache/amiibo", 0777);
     mkdir("sdmc:/switch/amiipad/cache/games", 0777);
     FILE *init_log=fopen("sdmc:/switch/amiipad/amiipad.log","w");if(init_log)fclose(init_log);
-    app_log("Amiipad v1.0.0 - Universal Switch Pro + NFC + IMU");
+    app_log("Amiipad v1.1.0 - Universal Switch Pro + NFC + IMU");
     padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);hidInitializeTouchScreen();
     /* Open SixAxis sensors for Handheld (Lite/v1/v2/OLED), Pro Controller, and detached Dual Joy-Con */
     if(R_SUCCEEDED(hidGetSixAxisSensorHandles(&sa_handheld,1,HidNpadIdType_Handheld,HidNpadStyleTag_NpadHandheld)))
@@ -243,6 +244,7 @@ int main(int argc,char **argv) {
     atomic_store(&battery_byte_atomic,0x8E);
     bool sock_open=R_SUCCEEDED(socketInitializeDefault());
     if(sock_open)app_updater_start();
+    nfc_dumper_start();
     controller_state_init(controller_state_get());
     hidsys_open=R_SUCCEEDED(hidsysInitialize());
     if(hidsys_open) {
@@ -300,6 +302,7 @@ int main(int argc,char **argv) {
         }
         quit=true;threadWaitForExit(&worker);
     } else app_log("Bluetooth thread: %08X",rc);
+    nfc_dumper_stop();
     if(sock_open){app_updater_stop();socketExit();}
     if(psm_open)psmExit();
     if(lbl_open){if(backlight_off)lblSwitchBacklightOn(0);lblExit();}

@@ -40,6 +40,7 @@
 #include "controller_ui.h"
 #include "input_bus.h"
 #include "nfc_access.h"
+#include "nfc_dumper.h"
 #include "nfc_mcu.h"
 #include "ui_sound.h"
 #include "app_updater.h"
@@ -166,6 +167,10 @@ static unsigned observed_reads;
 static bool toast_active;
 static uint32_t toast_at;
 static char toast_text[160];
+
+static bool nfc_dump_reading;
+static int nfc_dump_progress;
+static uint32_t nfc_dump_started_at;
 
 /* Caches */
 static struct { SDL_Texture *tex; int index; uint32_t used; bool occupied; } pictures[PIC_CACHE];
@@ -1213,6 +1218,93 @@ bool controller_ui_input(uint64_t down, int x, int y, bool touched) {
         dirty = true;
     }
 
+    /* Poll physical amiibo NFC reader (right stick / Joy-Con rail) */
+    {
+        NfcDumpStatus dump;
+        nfc_dumper_poll(&dump);
+        if (dump.state == NFC_DUMP_READING) {
+            if (!nfc_dump_reading) {
+                nfc_dump_reading = true;
+                nfc_dump_started_at = now;
+                ui_sound_play(UI_SFX_SELECT);
+            }
+            nfc_dump_progress = dump.progress;
+            dirty = true;
+        } else if (dump.state == NFC_DUMP_DONE) {
+            nfc_dump_reading = false;
+            const char *name_hint = NULL;
+            for (unsigned i = 0; i < amiibo_count; i++) {
+                if (strcmp(amiibo_entries[i].id, dump.id) == 0) {
+                    name_hint = amiibo_entries[i].name;
+                    break;
+                }
+            }
+            char saved_path[600] = { 0 };
+            bool already_existed = false;
+            if (nfc_dumper_save(UI_CUSTOM, dump.data, dump.id, name_hint,
+                                saved_path, sizeof(saved_path), &already_existed)) {
+                amiibo_library_scan(UI_CUSTOM);
+                unsigned found_idx = UINT32_MAX;
+                for (unsigned i = 0; i < amiibo_count; i++) {
+                    if (strcmp(amiibo_entries[i].id, dump.id) == 0 && amiibo_entries[i].custom_base[0]) {
+                        found_idx = i;
+                        break;
+                    }
+                }
+                if (found_idx < amiibo_count) {
+                    bool in_vis = false;
+                    for (unsigned i = 0; i < visible_count; i++) {
+                        if (visible[i] == found_idx) { selected = i; in_vis = true; break; }
+                    }
+                    if (!in_vis) {
+                        tab_mode = 0;
+                        selected_game = -1;
+                        search_query[0] = 0;
+                        filter_library();
+                        for (unsigned i = 0; i < visible_count; i++) {
+                            if (visible[i] == found_idx) { selected = i; break; }
+                        }
+                    }
+                    selection_changed_at = now;
+                    app_updater_prioritize_art(dump.id);
+
+                    const char *disp_name = amiibo_entries[found_idx].name;
+                    if (!button_nav) {
+                        /* Play mode: immediately emulate the scanned amiibo into the game! */
+                        apply_entry(found_idx);
+                        snprintf(toast_text, sizeof(toast_text), "%s — %s",
+                                 disp_name,
+                                 already_existed ? L("отправлен", "tapped") : L("сохранён и отправлен", "saved & tapped"));
+                    } else {
+                        ui_sound_play(UI_SFX_TRANSFERRED);
+                        snprintf(toast_text, sizeof(toast_text), "%s — %s",
+                                 disp_name,
+                                 already_existed ? L("уже в библиотеке", "already in library") : L("сохранён в amiibo/", "saved to amiibo/"));
+                    }
+                    toast_active = true;
+                    toast_at = now;
+                }
+            } else {
+                ui_sound_play(UI_SFX_ERROR);
+                snprintf(toast_text, sizeof(toast_text), "%s", L("Не удалось сохранить .bin", "Failed to save .bin"));
+                toast_active = true;
+                toast_at = now;
+            }
+            dirty = true;
+        } else if (dump.state == NFC_DUMP_ERROR) {
+            nfc_dump_reading = false;
+            ui_sound_play(UI_SFX_ERROR);
+            snprintf(toast_text, sizeof(toast_text), "%s",
+                     dump.error[0] ? dump.error : L("Ошибка чтения amiibo", "Amiibo read failed"));
+            toast_active = true;
+            toast_at = now;
+            dirty = true;
+        } else if (nfc_dump_reading) {
+            nfc_dump_reading = false;
+            dirty = true;
+        }
+    }
+
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_QUIT) quit_flag = true;
@@ -1644,7 +1736,7 @@ void controller_ui_draw(bool connected, bool ready) {
     float target_x = clampf(gyro_tx + stick_tx * 0.7f, -1.0f, 1.0f) * 22.0f;
     float target_y = clampf(gyro_ty + stick_ty * 0.7f, -1.0f, 1.0f) * 14.0f;
     bool moving = fabsf(target_x - para_x) > 0.12f || fabsf(target_y - para_y) > 0.12f;
-    bool anim_running = transfer_active || toast_active || (now - selection_changed_at < 260) || ((int32_t)(home_until - now) > 0);
+    bool anim_running = transfer_active || toast_active || nfc_dump_reading || (now - selection_changed_at < 260) || ((int32_t)(home_until - now) > 0);
 
     if (has_drawn && (now - last_draw < 16)) return;
     if (has_drawn && !dirty && !moving && !anim_running && !had_active_anim) return;
@@ -1838,8 +1930,13 @@ void controller_ui_draw(bool connected, bool ready) {
             draw_text_mid(f_normal, L("Приложить", "Scan"), sx + 222, cta_cy, COL_WHITE, 1, 276);
         }
     } else {
-        draw_text_mid(f_normal, L("Ничего не найдено", "Nothing found"), sx + 222, sy + 220, p->muted, 1, 380);
-        draw_text_mid(f_small, L("Попробуйте другой запрос", "Try another search"), sx + 222, sy + 256, p->muted, 1, 380);
+        if (!search_query[0] && selected_game < 0 && tab_mode == 0) {
+            draw_text_mid(f_normal, L("Приложите amiibo к правому стику", "Tap an amiibo on the right stick"), sx + 222, sy + 216, p->ink, 1, 396);
+            draw_text_mid(f_small, L("или положите .bin в /switch/amiipad/amiibo/", "or put .bin files in /switch/amiipad/amiibo/"), sx + 222, sy + 254, p->muted, 1, 396);
+        } else {
+            draw_text_mid(f_normal, L("Ничего не найдено", "Nothing found"), sx + 222, sy + 220, p->muted, 1, 380);
+            draw_text_mid(f_small, L("Попробуйте другой запрос", "Try another search"), sx + 222, sy + 256, p->muted, 1, 380);
+        }
     }
 
     /* 5) Right 2x3 Card Grid */
@@ -1983,8 +2080,32 @@ void controller_ui_draw(bool connected, bool ready) {
     /* 8) WOW Amiibo Transfer Beam Overlay */
     draw_transfer_overlay(connected, now);
 
+    /* 8b) Physical Amiibo NFC Reading Pill */
+    if (nfc_dump_reading) {
+        float age = (float)(now - nfc_dump_started_at) / 1000.0f;
+        float enter = ease_out_back(age / 0.22f);
+        int py = (int)(-64.0f + 82.0f * enter);
+        int px = 400, pw = 480, ph = 58;
+        draw_glass_card(px, py, pw, ph, 24, true, false, 0.0f);
+        int rx = px + 32, ry = py + 29;
+        float pulse = fmodf(age * 1.8f, 1.0f);
+        int rr = (int)(8.0f + pulse * 13.0f);
+        uint8_t ring_a = (uint8_t)((1.0f - pulse) * 140.0f);
+        fill_rounded(rx - rr, ry - rr, rr * 2, rr * 2, rr, (SDL_Color){ p->aqua.r, p->aqua.g, p->aqua.b, ring_a });
+        fill_rounded(rx - 7, ry - 7, 14, 14, 7, p->aqua);
+        char rbuf[96];
+        snprintf(rbuf, sizeof(rbuf), "%s  %d%%", L("Чтение amiibo…", "Reading amiibo…"), nfc_dump_progress);
+        draw_text_mid(f_small, rbuf, px + 60, py + 21, p->ink, 0, 390);
+        int bx = px + 60, by = py + 38, bw = pw - 84, bh = 8;
+        fill_rounded(bx, by, bw, bh, 4, (SDL_Color){ p->muted.r, p->muted.g, p->muted.b, 55 });
+        int fw = (bw * nfc_dump_progress) / 100;
+        if (fw < 8) fw = 8;
+        if (fw > bw) fw = bw;
+        fill_rounded(bx, by, fw, bh, 4, p->aqua);
+    }
+
     /* 9) Clean Floating Liquid Glass Toast (no "Again" button) */
-    if (toast_active && !transfer_active) {
+    if (toast_active && !transfer_active && !nfc_dump_reading) {
         float age = (float)(now - toast_at) / 1000.0f;
         float enter = ease_out_back(age / 0.25f);
         float fade = age > 2.6f ? 1.0f - clampf((age - 2.6f) / 0.4f, 0.0f, 1.0f) : 1.0f;

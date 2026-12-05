@@ -29,6 +29,9 @@ Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, *
   - **Game compatibility filter** with 4×2 cover grid, instant search (`Y`) for both games and amiibo, favorites (`X`), and recent list (`ZR`).
   - Touchscreen remains active in **Play** mode — scan amiibo directly without disconnecting or switching controller modes.
   - **Screen-off** button for distraction-free play.
+- **Physical amiibo reader & auto-dump (v1.1.0):**
+  - Tap any physical amiibo to the right stick (Switch Lite or attached right Joy-Con) at any time — Amiipad reads the 540-byte NTAG215 dump directly via `nfc:sys`, names it automatically, and saves it to `sdmc:/switch/amiipad/amiibo/` (no `key_retail.bin` needed).
+  - In **Play** mode, tapping a physical amiibo also sends it straight into the connected game over Bluetooth.
 - **Lean binary (~10 MB) + On-Demand Updates:**
   - Background priority artwork cache (`sdmc:/switch/amiipad/cache/amiibo/`).
   - Manual **Update** button syncs the latest Switch / Switch 2 game compatibility list from AmiiboAPI and checks GitHub Releases for newer `amiipad.nro` builds.
@@ -39,7 +42,7 @@ Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, *
 
 1. Download `amiipad.nro` from [Releases](https://github.com/toadharvard/amiipad/releases/latest).
 2. Copy it to `sdmc:/switch/amiipad/amiipad.nro`.
-3. Place your NTAG215 `.bin` amiibo dumps (540 or 572 bytes, optional `.png` and `.txt` companions) into `sdmc:/switch/amiipad/amiibo/` (subfolders up to 8 levels supported).
+3. Tap physical amiibo on the right stick to dump them automatically, or copy your own NTAG215 `.bin` files (540 or 572 bytes) into `sdmc:/switch/amiipad/amiibo/`.
 4. Launch **Amiipad** from hbmenu or a forwarder.
 5. On the target console, open **Controllers → Change Grip/Order** to pair.
 

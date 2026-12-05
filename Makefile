@@ -13,7 +13,7 @@ INCLUDES := include vendor/switch-pro-port vendor/esp32-switch-controller/compon
 APP_TITLE	:=	Amiipad
 APP_ICON := $(TOPDIR)/amiipad-icon.jpg
 APP_AUTHOR	:=	toadharvard
-APP_VERSION	:=	1.0.0
+APP_VERSION	:=	1.1.0
 
 ARCH		:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 CFLAGS		:=	-g -Wall -O2 -ffunction-sections $(ARCH) $(INCLUDE) -D__SWITCH__ -DCONFIG_SWITCH_CONTROLLER_BTSTACK=1
@@ -30,7 +30,7 @@ export TOPDIR	:=	$(CURDIR)
 export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir))
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-CFILES		:=	input_bus.c input_gate.c amiibo_library.c ui_sound.c app_updater.c controller_ui.c ad_parser.c main.c nx_bt.c btstack_hid.c controller_state.c input_report.c switch_proto.c spi_flash.c nfc_mcu.c pro_port.c patchram.c btstack_memory.c btstack_memory_pool.c btstack_linked_list.c btstack_run_loop.c btstack_util.c btstack_tlv.c btstack_ltv_builder.c btstack_tlv_builder.c btstack_run_loop_embedded.c hci.c hci_cmd.c hci_dump.c hci_event.c hci_event_builder.c l2cap.c l2cap_signaling.c sdp_util.c sdp_server.c device_id_server.c hid_device.c btstack_hid_parser.c btstack_chipset_bcm.c btstack_link_key_db_tlv.c btstack_tlv_posix.c
+CFILES		:=	input_bus.c input_gate.c amiibo_library.c nfc_dumper.c ui_sound.c app_updater.c controller_ui.c ad_parser.c main.c nx_bt.c btstack_hid.c controller_state.c input_report.c switch_proto.c spi_flash.c nfc_mcu.c pro_port.c patchram.c btstack_memory.c btstack_memory_pool.c btstack_linked_list.c btstack_run_loop.c btstack_util.c btstack_tlv.c btstack_ltv_builder.c btstack_tlv_builder.c btstack_run_loop_embedded.c hci.c hci_cmd.c hci_dump.c hci_event.c hci_event_builder.c l2cap.c l2cap_signaling.c sdp_util.c sdp_server.c device_id_server.c hid_device.c btstack_hid_parser.c btstack_chipset_bcm.c btstack_link_key_db_tlv.c btstack_tlv_posix.c
 export LD	:=	$(CC)
 export OFILES	:=	$(CFILES:.c=.o)
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) $(foreach dir,$(LIBDIRS),-I$(dir)/include) -I$(CURDIR)/$(BUILD)
