@@ -1,0 +1,12 @@
+build/
+*.nro
+*.elf
+*.nacp
+*.map
+*.o
+*.d
+.DS_Store
+assets/library/*.bin
+assets/library/*.png
+assets/games/*.png
+tests/ui-custom-library/

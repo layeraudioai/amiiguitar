@@ -1,0 +1,24 @@
+#pragma once
+#include <stdbool.h>
+
+typedef enum {
+    UPDATER_IDLE = 0,
+    UPDATER_CHECKING,
+    UPDATER_AVAILABLE,    /* New amiipad.nro release available */
+    UPDATER_DOWNLOADING,  /* Downloading new amiipad.nro */
+    UPDATER_READY_RESTART,/* New amiipad.nro installed; takes effect on restart */
+    UPDATER_ERROR
+} UpdaterState;
+
+void app_updater_start(void);
+void app_updater_stop(void);
+void app_updater_check_now(void);
+void app_updater_install_nro(void);
+void app_updater_prioritize_art(const char *amiibo_id);
+UpdaterState app_updater_state(void);
+int app_updater_progress(void);
+const char *app_updater_latest_version(void);
+bool app_updater_take_games_updated(void);
+bool app_updater_take_checked_ok(void);
+bool app_updater_take_offline_error(void);
+bool app_updater_take_art_ready(void);
