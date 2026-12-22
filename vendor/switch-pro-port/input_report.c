@@ -46,9 +46,6 @@ static uint8_t get_subcmd_ack(uint8_t subcmd_id)
         return 0x83; /* Trigger elapsed times */
     case 0x10:
         return 0x90; /* SPI flash read */
-    case 0x20:
-    case 0x21:
-        return 0xA0; /* NFC/IR MCU */
     default:
         return 0x80; /* Generic ACK: 0x80, subcommand, status/data */
     }

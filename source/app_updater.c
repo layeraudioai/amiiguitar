@@ -1,6 +1,6 @@
-/* Non-blocking background updater for Amiipad:
+/* Non-blocking background updater for amiiguitar:
  * 1) Syncs Switch / Switch 2 game compatibility (AmiiboAPI games_info.json -> games.tsv) using ETag (304 = 0 bytes).
- * 2) Checks GitHub Releases (or /switch/amiipad/update-url.txt) for newer amiipad.nro and installs atomically.
+ * 2) Checks GitHub Releases (or /switch/amiiguitar/update-url.txt) for newer amiiguitar.nro and installs atomically.
  * Offline-safe: short timeouts, zero UI/Bluetooth impact, instant cancellation on app exit.
  */
 #include "app_updater.h"
@@ -21,19 +21,19 @@
 #define CURRENT_VERSION APP_VERSION_STR
 #define AMIIBO_GAMES_URL "https://raw.githubusercontent.com/N3evin/AmiiboAPI/master/database/games_info.json"
 #define AMIIBO_IMG_FMT "https://raw.githubusercontent.com/N3evin/AmiiboAPI/master/images/icon_%.*s-%s.png"
-#define ART_CACHE_DIR "sdmc:/switch/amiipad/cache/amiibo"
-#define COVER_CACHE_DIR "sdmc:/switch/amiipad/cache/games"
+#define ART_CACHE_DIR "sdmc:/switch/amiiguitar/cache/amiibo"
+#define COVER_CACHE_DIR "sdmc:/switch/amiiguitar/cache/games"
 #define COVER_SEARCH_URL "https://u3b6gr4ua3-dsn.algolia.net/1/indexes/store_game_en_us/query"
 #define COVER_SEARCH_APP "X-Algolia-Application-Id: U3B6GR4UA3"
 #define COVER_SEARCH_KEY "X-Algolia-API-Key: a29c6927638bfd8cee23993e51e721c9"
 #define COVER_IMAGE_FMT "https://res.cloudinary.com/ncom/image/fetch/w_160,h_160,c_fill,r_24,f_webp,q_90/%s"
-#define DEFAULT_RELEASE_URL "https://api.github.com/repos/toadharvard/amiipad/releases/latest"
-#define ETAG_PATH "sdmc:/switch/amiipad/games_etag.txt"
-#define GAMES_TSV_TMP "sdmc:/switch/amiipad/amiibo/games.tsv.tmp"
-#define GAMES_TSV_DST "sdmc:/switch/amiipad/amiibo/games.tsv"
-#define UPDATE_URL_FILE "sdmc:/switch/amiipad/update-url.txt"
-#define NRO_TMP_PATH "sdmc:/switch/amiipad/amiipad.nro.new"
-#define NRO_DST_PATH "sdmc:/switch/amiipad/amiipad.nro"
+#define DEFAULT_RELEASE_URL "https://api.github.com/repos/toadharvard/amiiguitar/releases/latest"
+#define ETAG_PATH "sdmc:/switch/amiiguitar/games_etag.txt"
+#define GAMES_TSV_TMP "sdmc:/switch/amiiguitar/amiibo/games.tsv.tmp"
+#define GAMES_TSV_DST "sdmc:/switch/amiiguitar/amiibo/games.tsv"
+#define UPDATE_URL_FILE "sdmc:/switch/amiiguitar/update-url.txt"
+#define NRO_TMP_PATH "sdmc:/switch/amiiguitar/amiiguitar.nro.new"
+#define NRO_DST_PATH "sdmc:/switch/amiiguitar/amiiguitar.nro"
 
 static atomic_int state = UPDATER_IDLE;
 static atomic_int dl_progress = 0;
@@ -158,7 +158,7 @@ static bool sync_games_database(void) {
     }
     MemBuf buf = { .max_bytes = 6 * 1024 * 1024 };
     curl_easy_setopt(c, CURLOPT_URL, AMIIBO_GAMES_URL);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "amiiguitar/" CURRENT_VERSION);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 4L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
@@ -228,6 +228,8 @@ static bool sync_games_database(void) {
 }
 
 static bool check_nro_release(void) {
+    /* This build must never install the upstream binary. */
+    return true;
     char url[256] = DEFAULT_RELEASE_URL;
     FILE *uf = fopen(UPDATE_URL_FILE, "r");
     if (uf) {
@@ -242,7 +244,7 @@ static bool check_nro_release(void) {
     if (!c) return false;
     MemBuf buf = { .max_bytes = 512 * 1024 };
     curl_easy_setopt(c, CURLOPT_URL, url);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "amiiguitar/" CURRENT_VERSION);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 4L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
@@ -268,7 +270,7 @@ static bool check_nro_release(void) {
                 json_array_foreach(assets, i, a) {
                     const char *name = json_string_value(json_object_get(a, "name"));
                     const char *dl = json_string_value(json_object_get(a, "browser_download_url"));
-                    if (name && dl && !strcasecmp(name, "amiipad.nro")) {
+                    if (name && dl && !strcasecmp(name, "amiiguitar.nro")) {
                         snprintf(latest_ver, sizeof(latest_ver), "%s", tag);
                         snprintf(nro_url, sizeof(nro_url), "%s", dl);
                         atomic_store(&state, UPDATER_AVAILABLE);
@@ -299,7 +301,7 @@ static void download_nro_release(void) {
     CURL *c = curl_easy_init();
     if (!c) { fclose(f); remove(NRO_TMP_PATH); atomic_store(&state, UPDATER_ERROR); return; }
     curl_easy_setopt(c, CURLOPT_URL, nro_url);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "amiiguitar/" CURRENT_VERSION);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 6L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 300L);
@@ -329,7 +331,7 @@ static void download_nro_release(void) {
     if (valid) {
         atomic_store(&state, UPDATER_READY_RESTART);
         atomic_store(&installed, true);
-        app_log("Updater: downloaded amiipad.nro %s", latest_ver);
+        app_log("Updater: downloaded amiiguitar.nro %s", latest_ver);
         return;
     }
     remove(NRO_TMP_PATH);
@@ -378,7 +380,7 @@ static CURL *art_easy(void) {
     CURL *c = curl_easy_init();
     if (!c) return NULL;
 
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "amiiguitar/" CURRENT_VERSION);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 4L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 15L);
@@ -511,7 +513,7 @@ static bool cover_fetch(const char *url, const char *post, MemBuf *buf) {
     struct curl_slist *headers = NULL;
     curl_easy_reset(cover_curl);
     curl_easy_setopt(cover_curl, CURLOPT_URL, url);
-    curl_easy_setopt(cover_curl, CURLOPT_USERAGENT, "Amiipad/" CURRENT_VERSION);
+    curl_easy_setopt(cover_curl, CURLOPT_USERAGENT, "amiiguitar/" CURRENT_VERSION);
     curl_easy_setopt(cover_curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(cover_curl, CURLOPT_CONNECTTIMEOUT, 4L);
     curl_easy_setopt(cover_curl, CURLOPT_TIMEOUT, 8L);
@@ -852,19 +854,19 @@ void app_updater_finish(void) {
     const char *old_path = NRO_DST_PATH ".old";
     remove(old_path);
     if (rename(NRO_DST_PATH, old_path) != 0) {
-        app_log("Updater: failed to move the running amiipad.nro aside");
+        app_log("Updater: failed to move the running amiiguitar.nro aside");
         return;
     }
 
     if (rename(NRO_TMP_PATH, NRO_DST_PATH) != 0) {
         rename(old_path, NRO_DST_PATH);
-        app_log("Updater: failed to replace amiipad.nro");
+        app_log("Updater: failed to replace amiiguitar.nro");
         return;
     }
 
     remove(old_path);
 
-    app_log("Updater: installed amiipad.nro %s", latest_ver);
+    app_log("Updater: installed amiiguitar.nro %s", latest_ver);
     if (atomic_load(&relaunch_req) && envHasNextLoad()) envSetNextLoad(NRO_DST_PATH, NRO_DST_PATH);
 }
 

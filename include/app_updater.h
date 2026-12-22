@@ -4,9 +4,9 @@
 typedef enum {
     UPDATER_IDLE = 0,
     UPDATER_CHECKING,
-    UPDATER_AVAILABLE,    /* New amiipad.nro release available */
-    UPDATER_DOWNLOADING,  /* Downloading new amiipad.nro */
-    UPDATER_READY_RESTART,/* New amiipad.nro downloaded; replaces the running file on exit */
+    UPDATER_AVAILABLE,    /* New amiiguitar.nro release available */
+    UPDATER_DOWNLOADING,  /* Downloading new amiiguitar.nro */
+    UPDATER_READY_RESTART,/* New amiiguitar.nro downloaded; replaces the running file on exit */
     UPDATER_ERROR
 } UpdaterState;
 

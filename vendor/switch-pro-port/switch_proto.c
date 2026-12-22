@@ -20,9 +20,6 @@
  *  0x10 — SPI Flash Read         → respuesta con datos de flash emulada
  *  0x11 — SPI Flash Write        → ACK genérico
  *  0x12 — SPI Flash Sector Erase → ACK genérico
- *  0x20 — Reset NFC/IR MCU       → ACK genérico
- *  0x21 — Set NFC/IR MCU Config  → ACK genérico (stub Fase 1)
- *  0x22 — Set NFC/IR MCU State   → ACK genérico (stub Fase 1)
  *  0x30 — Set Player Lights      → ACK
  *  0x31 — Get Player Lights      → ACK genérico
  *  0x38 — Set HOME Light         → ACK
@@ -37,7 +34,6 @@
 #include "hid_transport.h"
 #include "spi_flash.h"
 #include "input_report.h"
-#include "nfc_mcu.h"
 #include "controller_state.h"
 #include <string.h>
 #include "esp_log.h"
@@ -56,7 +52,6 @@ static uint8_t report_timer(void)
     return (uint8_t)((btstack_run_loop_get_time_ms() / 5u) & 0xFFu);
 }
 static bool          s_stream_enabled;
-static uint32_t      s_last_reply_ms;
 
 /* MAC address del ESP32 (se obtiene en bt_hid.c al conectar) */
 /*
@@ -142,11 +137,6 @@ static void handle_subcmd_03_set_mode(uint8_t mode_arg)
         s_stream_enabled = true;
         ESP_LOGI(TAG, "Modo cambiado a 0x30 (Full Report + IMU)");
         break;
-    case 0x31:
-        s_stream_mode = STREAM_MODE_0x31;
-        s_stream_enabled = true;
-        ESP_LOGI(TAG, "Modo cambiado a 0x31 (NFC read)");
-        break;
     case 0x3F:
         s_stream_mode = STREAM_MODE_0x3F;
         s_stream_enabled = true;
@@ -154,7 +144,7 @@ static void handle_subcmd_03_set_mode(uint8_t mode_arg)
         break;
     default:
         ESP_LOGW(TAG, "Modo desconocido 0x%02X - ignorando", mode_arg);
-        break;
+        return;
     }
 
     send_subcmd_reply(0x03, (const uint8_t[]){0x03}, 1);
@@ -258,29 +248,6 @@ static void handle_subcmd_31_player_lights(void)
     send_subcmd_reply(0x31, payload, sizeof(payload));
 }
 
-/**
- * Subcmd 0x21: Set NFC/IR MCU Configuration.
- * Stub para Fase 1: responde ACK indicando modo standby (MCU status = 0x01).
- * Fase 2 reemplazará este handler con la máquina de estados completa del MCU.
- */
-static void handle_subcmd_21_mcu_config(const uint8_t *args, uint16_t len)
-{
-    uint8_t payload[34];
-    if (!nfc_config(args,len,payload)) {
-        ESP_LOGW(TAG, "NFC config unsupported/short");
-        return;
-    }
-    ESP_LOGI(TAG, "NFC MCU config mode=0x%02X", args[2]);
-    send_subcmd_reply(0x21,payload,sizeof(payload));
-}
-static void handle_subcmd_22_mcu_state(const uint8_t *args, uint16_t len)
-{
-    if (!len || !nfc_power(args[0])) {
-        ESP_LOGW(TAG, "NFC power unsupported/short");return;
-    }
-    ESP_LOGI(TAG, "NFC MCU power=%u",args[0]);
-    send_subcmd_reply(0x22,NULL,0);
-}
 
 /* ------------------------------------------------------------------ */
 /* Dispatcher principal                                                */
@@ -308,9 +275,7 @@ static void dispatch_subcommand(uint8_t subcmd_id, const uint8_t *args,
         break;
     case 0x11: send_generic_ack(0x11); break;  /* SPI Flash Write */
     case 0x12: send_generic_ack(0x12); break;  /* SPI Sector Erase */
-    case 0x20: send_generic_ack(0x20); break;  /* Reset NFC/IR MCU */
-    case 0x21: handle_subcmd_21_mcu_config(args,args_len); break;
-    case 0x22: handle_subcmd_22_mcu_state(args,args_len);  break;
+    case 0x20: case 0x21: case 0x22: return; /* Unsupported peripheral commands */
     case 0x30: handle_subcmd_30_player_lights(args_len > 0 ? args[0] : 0); break;
     case 0x31: handle_subcmd_31_player_lights(); break;
     case 0x38: handle_subcmd_38_home_light();  break;
@@ -332,7 +297,6 @@ static void dispatch_subcommand(uint8_t subcmd_id, const uint8_t *args,
 
 void switch_proto_init(void)
 {
-    nfc_reset();
     /* El Pro Controller transmite el reporte completo desde la conexión. */
     s_stream_mode = STREAM_MODE_0x30;
     s_stream_enabled = false;
@@ -373,16 +337,6 @@ void switch_proto_handle_output(const uint8_t *data, uint16_t len)
         /* Rumble only - ignorar silenciosamente */
         ESP_LOGV(TAG, "Output 0x10 (rumble only) - ignorado");
 
-    } else if (report_id == 0x11) {
-        bool ok = nfc_command(data,len);
-        nfc_diagnostics_t d=nfc_diagnostics();
-        if (d.received <= 12 || !ok || (len > 11 && data[10] == 2 && data[11] != 4)) {
-            ESP_LOGI(TAG,"NFC RX cmd=%02X sub=%02X len=%u handled=%u",
-                     len>10?data[10]:0,len>11?data[11]:0,len,ok);
-            ESP_LOGI(TAG,"NFC state power=%u poll=%u present=%u queue=%u rx=%u rejected=%u",
-                     d.power,d.poll,d.present,d.pending,d.received,d.rejected);
-            ESP_LOG_BUFFER_HEX_LEVEL(TAG,data,len,ESP_LOG_INFO);
-        }
     } else {
         ESP_LOGW(TAG, "Output Report ID desconocido: 0x%02X (len=%u)", report_id, len);
     }

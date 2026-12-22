@@ -97,7 +97,7 @@ bool amiibo_library_path(unsigned index,const char *ext,char *out,size_t size) {
     }
 #ifdef __SWITCH__
     if(!strcmp(ext,"png")) {
-        int n=snprintf(out,size,"sdmc:/switch/amiipad/cache/amiibo/%s.png",amiibo_entries[index].id);
+        int n=snprintf(out,size,"sdmc:/switch/amiiguitar/cache/amiibo/%s.png",amiibo_entries[index].id);
         struct stat st;
         if(n>0 && (size_t)n<size && !stat(out,&st) && st.st_size>100)return true;
     }

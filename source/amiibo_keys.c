@@ -134,7 +134,7 @@ bool amiibo_keys_read_file(const char *path, uint8_t keys[AMIIBO_KEYS_SIZE]) {
 #ifdef __SWITCH__
 #include <switch.h>
 
-#define KEYS_CACHE_PATH "sdmc:/switch/amiipad/key_retail.bin"
+#define KEYS_CACHE_PATH "sdmc:/switch/amiiguitar/key_retail.bin"
 
 extern void app_log(const char *fmt, ...);
 

@@ -1,4 +1,4 @@
-/* Amiipad UI — Nintendo 2010s (Wii U / 3DS) + Liquid Glass (Light & Dark themes).
+/* amiiguitar UI — Nintendo 2010s (Wii U / 3DS) + Liquid Glass (Light & Dark themes).
  * Catalog/art: https://github.com/N3evin/AmiiboAPI
  * SDL backend: https://github.com/devkitPro/SDL
  *
@@ -13,11 +13,12 @@
  */
 #ifdef __SWITCH__
 #include <switch.h>
+#include "guitar.h"
 #define UI_ASSETS "romfs:"
-#define UI_CUSTOM "sdmc:/switch/amiipad/amiibo"
-#define UI_FAVORITES "sdmc:/switch/amiipad/favorites.txt"
-#define UI_THEME_FILE "sdmc:/switch/amiipad/theme.txt"
-#define UI_WELCOME_FILE "sdmc:/switch/amiipad/welcome_seen"
+#define UI_CUSTOM "sdmc:/switch/amiiguitar/amiibo"
+#define UI_FAVORITES "sdmc:/switch/amiiguitar/favorites.txt"
+#define UI_THEME_FILE "sdmc:/switch/amiiguitar/theme.txt"
+#define UI_WELCOME_FILE "sdmc:/switch/amiiguitar/welcome_seen"
 #else
 #include "ui_host_buttons.h"
 #define UI_ASSETS "assets"
@@ -863,7 +864,7 @@ bool controller_ui_init(void) {
     if (SDL_Init(SDL_INIT_VIDEO) < 0) return false;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "2");
     if (!(IMG_Init(IMG_INIT_PNG) & IMG_INIT_PNG) || TTF_Init() < 0) return false;
-    window = SDL_CreateWindow("Amiipad", 0, 0, SCREEN_W, SCREEN_H, 0);
+    window = SDL_CreateWindow("amiiguitar", 0, 0, SCREEN_W, SCREEN_H, 0);
     if (!window) return false;
     renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
 #ifdef UI_PREVIEW
@@ -1858,6 +1859,11 @@ static void draw_page_btn(int x, int y, int w, int h, bool is_next, bool show_ca
 void controller_ui_draw(bool connected, bool ready) {
     uint32_t now = SDL_GetTicks();
     static bool old_connected, old_ready;
+#ifdef __SWITCH__
+    static const char *previous_guitar;
+    const char *gstatus=guitar_status();
+    if(previous_guitar!=gstatus){dirty=true;previous_guitar=gstatus;}
+#endif
     if (connected != old_connected || ready != old_ready) dirty = true;
 
     if (screen_off) {
@@ -1902,19 +1908,25 @@ void controller_ui_draw(bool connected, bool ready) {
 
     /* 2) Minimal Airy Top Bar — baseline-aligned logo + status, bold labeled buttons on right */
     const int top_cy = 37;
-    draw_text_mid(f_large, "Amiipad", 38, top_cy, p->ink, 0, 200);
+    draw_text_mid(f_large, "amiiguitar", 38, top_cy, p->ink, 0, 200);
     int logo_w = 0, logo_h = 0, st_h = 0;
-    TTF_SizeUTF8(f_large, "Amiipad", &logo_w, &logo_h);
+    TTF_SizeUTF8(f_large, "amiiguitar", &logo_w, &logo_h);
     TTF_SizeUTF8(f_small, "Ag", NULL, &st_h);
-    /* Align status text baseline exactly with Amiipad's baseline */
+    /* Align status text baseline exactly with amiiguitar's baseline */
     int logo_base = top_cy - logo_h / 2 + TTF_FontAscent(f_large);
     int st_cy = logo_base - TTF_FontAscent(f_small) + st_h / 2;
     int st_x = 38 + logo_w + 18;
     SDL_Color st_col = connected ? p->mint : ready ? p->amber : p->muted;
     fill_rounded(st_x, st_cy - 5, 10, 10, 5, st_col);
+#ifdef __SWITCH__
+    char relay[112];
+    snprintf(relay,sizeof relay,"S2 %s  |  Guitar %s", connected?"linked":ready?"pairing":"starting",gstatus);
+    draw_text_mid(f_small, relay, st_x+18, st_cy, p->muted, 0, 600-st_x-18);
+#else
     draw_text_mid(f_small, connected ? L("Подключено", "Connected") : ready ? L("Сопряжение", "Pairing") : L("Запуск...", "Starting..."),
                   st_x + 18, st_cy, p->muted, 0, 180);
 
+#endif
     /* Top-right buttons: [Update] [Theme] [Sound] [Screen] [Exit] */
     UpdaterState ust = app_updater_state();
     draw_glass_card(622, 14, 130, 46, 23, ust == UPDATER_AVAILABLE, false, 0.0f);
@@ -2070,7 +2082,7 @@ void controller_ui_draw(bool connected, bool ready) {
     } else {
         if (!search_query[0] && selected_game < 0 && tab_mode == 0) {
             draw_text_mid(f_normal, L("Приложите amiibo к правому стику", "Tap an amiibo on the right stick"), sx + 222, sy + 216, p->ink, 1, 396);
-            draw_text_mid(f_small, L("или положите .bin в /switch/amiipad/amiibo/", "or put .bin files in /switch/amiipad/amiibo/"), sx + 222, sy + 254, p->muted, 1, 396);
+            draw_text_mid(f_small, L("или положите .bin в /switch/amiiguitar/amiibo/", "or put .bin files in /switch/amiiguitar/amiibo/"), sx + 222, sy + 254, p->muted, 1, 396);
         } else {
             draw_text_mid(f_normal, L("Ничего не найдено", "Nothing found"), sx + 222, sy + 220, p->muted, 1, 380);
             draw_text_mid(f_small, L("Попробуйте другой запрос", "Try another search"), sx + 222, sy + 256, p->muted, 1, 380);
@@ -2270,7 +2282,7 @@ void controller_ui_draw(bool connected, bool ready) {
         fill_rounded(0, 0, SCREEN_W, SCREEN_H, 0, p->modal_dim);
         draw_glass_card(180, 126, 920, 468, 28, false, false, 0.0f);
 
-        draw_text_mid(f_large, "Amiipad", 640, 178, p->ink, 1, 400);
+        draw_text_mid(f_large, "amiiguitar", 640, 178, p->ink, 1, 400);
 
         /* 3 visual feature tiles side-by-side */
         const char *t_head[3] = {
@@ -2325,7 +2337,7 @@ void controller_ui_draw(bool connected, bool ready) {
         draw_icon(IC_RELOAD, 640, 286, 34, p->mint);
         draw_text_mid(f_normal, L("Обновление установлено", "Update installed"), 640, 342, p->ink, 1, 460);
         char rsub[96];
-        snprintf(rsub, sizeof(rsub), "%s %s", L("Перезапустите Amiipad, чтобы открыть", "Restart Amiipad to open"), app_updater_latest_version());
+        snprintf(rsub, sizeof(rsub), "%s %s", L("Перезапустите amiiguitar, чтобы открыть", "Restart amiiguitar to open"), app_updater_latest_version());
         draw_text_mid(f_small, rsub, 640, 384, p->muted, 1, 460);
 
         const char *r_label[2] = { L("Позже", "Later"), L("Перезапустить", "Restart") };

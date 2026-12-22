@@ -1,7 +1,7 @@
-/* Active HID/NFC implementation and matching BTstack:
+/* Active HID implementation and matching BTstack:
  * https://github.com/JereDev-Source/esp32-switch-controller/tree/1c196e4785eebdfa5f795d5c2d283dc6424bf7d4
  * Local port: vendor/switch-pro-port. License: vendor/esp32-switch-controller/LICENSE.
- * Protocol/input/SPI/NFC unchanged; btstack_hid.c delegates hardware startup and shutdown.
+ * Controller reports only; btstack_hid.c delegates hardware startup and shutdown.
  * The original BlueKitchen checkout below supplies only the BCM chipset adapter now.
  */
 /* Sources used by this port (personal-use build; upstream license files retained):

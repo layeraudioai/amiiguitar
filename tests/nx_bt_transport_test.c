@@ -58,11 +58,12 @@ static void feed(const uint8_t *p,size_t n,size_t chunk) {
     while(input_pos<input_size && !nx_bt_failed())nx_bt_poll();
 }
 static void config(const char *s) {
-    FILE *f=fopen("sdmc:/switch/native-pro-uart-baud.txt","w");assert(f);fputs(s,f);fclose(f);
+    FILE *f=fopen("sdmc:/switch/amiiguitar/uart-baud.txt","w");assert(f);fputs(s,f);fclose(f);
 }
 int main(void) {
-    char dir[]="/tmp/amiipad-uart-test-XXXXXX";assert(mkdtemp(dir));assert(!chdir(dir));
+    char dir[]="/tmp/amiiguitar-uart-test-XXXXXX";assert(mkdtemp(dir));assert(!chdir(dir));
     assert(!mkdir("sdmc:",0700));assert(!mkdir("sdmc:/switch",0700));
+    assert(!mkdir("sdmc:/switch/amiiguitar",0700));
     start();assert(queries==0 && nx_bt_config()->baudrate_main==0);finish();
     hos=16;supported_value=false;unsigned before=disabled_calls;
     assert(!nx_bt_acquire());assert(disabled_calls==before);finish();
@@ -99,6 +100,6 @@ int main(void) {
     start();fail_receive=true;feed(version,sizeof(version),1);assert(nx_bt_failed());finish();fail_receive=false;
     // Fresh acquisition clears parser/framing state after previous errors.
     start();feed(version,sizeof(version),1);assert(!nx_bt_failed());finish();
-    unlink("sdmc:/switch/native-pro-uart-baud.txt");rmdir("sdmc:/switch");rmdir("sdmc:");chdir("/");rmdir(dir);
+    unlink("sdmc:/switch/amiiguitar/uart-baud.txt");rmdir("sdmc:/switch/amiiguitar");rmdir("sdmc:/switch");rmdir("sdmc:");chdir("/");rmdir(dir);
     puts("PASS: real nx_bt.c; HOS 16/21, config, reopen/reset sequence, failures, fragmented H4, cleanup/reacquire");
 }

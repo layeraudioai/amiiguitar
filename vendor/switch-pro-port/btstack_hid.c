@@ -25,7 +25,6 @@
 #include "input_report.h"
 #include "switch_proto.h"
 #include "pc_control.h"
-#include "nfc_mcu.h"
 #include "esp_mac.h"
 #include "esp_log.h"
 #include <string.h>
@@ -59,7 +58,6 @@ static const uint8_t hid_descriptor[] = {
     0x75,0x08,0x95,0x30,0x81,0x02,
     0x85,0x30,0x09,0x30,0x15,0x00,0x25,0x00,0x75,0x08,0x95,
     0x30,0x81,0x02,
-    0x85,0x31,0x09,0x31,0x75,0x08,0x96,0x69,0x01,0x81,0x02,
     0x85,0x3F,0x05,0x09,0x19,0x01,0x29,0x10,0x15,0x00,0x25,
     0x01,0x75,0x01,0x95,0x10,0x81,0x02,
     0x05,0x01,0x09,0x39,0x15,0x00,0x25,0x07,0x75,0x04,0x95,
@@ -70,17 +68,15 @@ static const uint8_t hid_descriptor[] = {
     0xFF,0x00,0x00,0x75,0x08,0x95,0x30,0x91,0x02,
     0x85,0x10,0x09,0x10,0x15,0x00,0x27,0xFF,0xFF,0x00,0x00,
     0x75,0x08,0x95,0x30,0x91,0x02,
-    0x85,0x11,0x09,0x11,0x75,0x08,0x95,0x30,0x91,0x02,
     0xC0
 };
 
 /* All queue operations run in the BTstack run loop. */
 static void send_next_report(void)
 {
-    uint8_t msg[INPUT_REPORT_0x31_SIZE + 1] = { 0xA1 };
+    uint8_t msg[INPUT_REPORT_SIZE + 1] = {0xA1};
     uint16_t len;
     bool is_reply = reply_count != 0;
-    bool mcu_report = false;
     bool grip = false;
     send_pending = false;
     if (is_reply) {
@@ -98,12 +94,6 @@ static void send_next_report(void)
             input_report_build_0x30(&msg[1], switch_proto_next_timer(),
                                     controller_state_get());
             len = INPUT_REPORT_SIZE;
-        } else if (mode == STREAM_MODE_0x31) {
-            input_report_build_0x30(&msg[1], switch_proto_next_timer(), controller_state_get());
-            msg[1] = 0x31;
-            nfc_peek(&msg[1 + INPUT_REPORT_SIZE]);
-            len = INPUT_REPORT_0x31_SIZE;
-            mcu_report = true;
         } else { return; }
     }
     int status = hid_device_send_interrupt_message(hid_cid, msg, len + 1);
@@ -111,14 +101,6 @@ static void send_next_report(void)
         ESP_LOGW(TAG, "TX failed ID=0x%02X len=%u status=%d; retry on timer",
                  msg[1], (unsigned)len, status);
         return; /* Preserve the head reply until L2CAP accepts it. */
-    }
-    if (mcu_report) {
-        if (msg[50]!=0xff || input_report_count % 80 == 0) {
-            nfc_diagnostics_t d=nfc_diagnostics();
-            ESP_LOGI(TAG,"NFC TX type=%02X len=%u power=%u poll=%u rx=%u rejected=%u",
-                     msg[50],(unsigned)len,d.power,d.poll,d.received,d.rejected);
-        }
-        nfc_commit();
     }
     if (is_reply) {
         ESP_LOGI(TAG, "TX reply ID=0x%02X len=%u status=%d subcmd=0x%02X",
@@ -259,7 +241,6 @@ static void packet_handler(uint8_t packet_type, uint16_t channel,
         input_report_set_virtual_grip(false);
         last_rx_ms = btstack_run_loop_get_time_ms();
         last_subcmd = 0; stalled_logged = false;
-        ESP_LOGI(TAG, "Firmware NFC read v3 short reports: Pro Controller VID=057E PID=2009 source=USB");
         pc_control_connection(true);
         switch_proto_init();
         input_timer.process = input_timer_handler;

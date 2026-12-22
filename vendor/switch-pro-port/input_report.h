@@ -21,15 +21,14 @@
 
 /* Tamaño del buffer de reporte (sin el header HIDP 0xA1 que añade Bluedroid) */
 #define INPUT_REPORT_SIZE      49   /* bytes del reporte en sí */
-#define INPUT_REPORT_0x31_SIZE 362  /* reporte extendido NFC/IR (Fase 2) */
 
 void input_report_set_virtual_grip(bool pressed);
 
 /**
- * @brief Rellena el header estándar (bytes 0..12) de los reportes 0x21/0x30/0x31.
+ * @brief Rellena el header estándar (bytes 0..12) de los reportes 0x21/0x30.
  *
  * @param buf         Buffer de salida (mínimo 13 bytes).
- * @param report_id   0x21, 0x30 ó 0x31.
+ * @param report_id   0x21, 0x30.
  * @param timer       Byte de timer (0x00..0xFF, incrementado externamente).
  * @param state       Estado actual de botones y sticks.
  */

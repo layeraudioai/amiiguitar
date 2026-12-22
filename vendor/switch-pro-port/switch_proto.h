@@ -10,7 +10,6 @@
  * Maneja los Output Reports que envía el Switch al controlador:
  *   - Output Report 0x01 (subcomando + rumble)
  *   - Output Report 0x10 (rumble only — ignorar en Fase 1)
- *   - Output Report 0x11 (MCU request — stub en Fase 1)
  *
  * Referencia principal: dekuNukem/bluetooth_hid_subcommands_notes.md
  */
@@ -26,7 +25,6 @@ typedef enum {
     STREAM_MODE_NONE   = 0,   /**< Solo responder subcomandos (pre-handshake) */
     STREAM_MODE_0x3F   = 1,   /**< Simple HID */
     STREAM_MODE_0x30   = 2,   /**< Full report + IMU @60Hz */
-    STREAM_MODE_0x31   = 3,   /**< NFC/IR MCU mode (Fase 2) */
 } stream_mode_t;
 
 /**

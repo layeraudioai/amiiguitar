@@ -9,3 +9,4 @@ build/
 assets/library/*.bin
 assets/library/*.png
 tests/ui-custom-library/
+dist/

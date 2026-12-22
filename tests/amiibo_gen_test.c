@@ -6,9 +6,9 @@
 #include "amiibo_gen.h"
 
 int main(void) {
-    const char *prod_keys = getenv("AMIIPAD_PROD_KEYS"), *out_path = getenv("AMIIPAD_TAG_OUT");
+    const char *prod_keys = getenv("amiiguitar_PROD_KEYS"), *out_path = getenv("amiiguitar_TAG_OUT");
     if (!prod_keys) {
-        puts("SKIP: AMIIPAD_PROD_KEYS not set");
+        puts("SKIP: amiiguitar_PROD_KEYS not set");
         return 0;
     }
 

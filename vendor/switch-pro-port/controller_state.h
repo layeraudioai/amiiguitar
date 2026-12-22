@@ -8,7 +8,6 @@
  * @brief Estado de botones y sticks del controlador emulado.
  *
  * En Fase 1 el estado es siempre neutro.
- * Preparado para ser extendido con lógica de NFC en Fase 2.
  */
 #pragma once
 #include <stdint.h>
