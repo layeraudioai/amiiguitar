@@ -23,7 +23,7 @@ L/L1->A R/R1->B ZL/L2->X ZR/R2->Y B->ZL/L2 X->Minus/- and also make sure guitar.
 7. Use the stick on the guitar with the fret buttons to navigate also strum and whammy
 8. Boot stage tour into guitar controller mode
 9. profit?
-10. net less 404M$USD
+10. net loss 404M$USD
 
 ---
 
