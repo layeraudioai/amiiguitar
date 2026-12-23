@@ -38,11 +38,11 @@ static void knob(unsigned char *dst,unsigned stride,int x,int y){
         else{p[0]=28+v;p[1]=48+v;p[2]=71+v;}
     }
 }
-static void line(unsigned char *dst,unsigned stride,int y,const char *s,unsigned rgb){
+static void centered(unsigned char *dst,unsigned stride,int center,int y,const char *s,unsigned rgb){
     int width=0;
     for(const char *t=s;*t;t++)if(*t>=32&&*t<=126)width+=font[*t-32][0];
-    int x=638-width/2;
-    for(;*s&&x>=347&&x<905;s++){
+    int x=center-2-width/2;
+    for(;*s&&x>=0&&x<=1252;s++){
         if(*s<32||*s>126)continue;
         const unsigned char *g=font[*s-32];
         for(int j=0;j<32;j++)for(int i=0;i<28;i++){
@@ -52,6 +52,9 @@ static void line(unsigned char *dst,unsigned stride,int y,const char *s,unsigned
         }
         x+=g[0];
     }
+}
+static void line(unsigned char *dst,unsigned stride,int y,const char *s,unsigned rgb){
+    centered(dst,stride,640,y,s,rgb);
 }
 static void note(char *s,int midi){
     static const char *names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
@@ -104,15 +107,147 @@ static void wizard(unsigned char *dst,unsigned stride,Pickup audio){
         note(n,v.heard);
         snprintf(status,sizeof status,"%s   %d Hz   %+d cents   /   %s",n,v.hz,v.cents,help);
     }else snprintf(status,sizeof status,"%s",help);
-    line(dst,stride,222,title,0x94acc8);
-    line(dst,stride,257,prompt,accent);
+    if(audio.cal==CAL_CHORD){
+        for(int y=0;y<SKIP_H;y++)for(int x=0;x<SKIP_W;x++){
+            int dx=x<10?10-x:x>=SKIP_W-10?x-SKIP_W+11:0;
+            int dy=y<10?10-y:y>=SKIP_H-10?y-SKIP_H+11:0;
+            if(dx*dx+dy*dy<=100)
+                memcpy(dst+(SKIP_Y+y)*stride+(SKIP_X+x)*4,"\x18\x49\x52",3);
+        }
+        centered(dst,stride,SKIP_X+SKIP_W/2,SKIP_Y+11,"Skip chords",0x61efd1);
+        centered(dst,stride,550,221,title,0x94acc8);
+        centered(dst,stride,550,254,prompt,accent);
+    }else{
+        line(dst,stride,222,title,0x94acc8);
+        line(dst,stride,257,prompt,accent);
+    }
     line(dst,stride,291,detail,0xedf4ff);
     line(dst,stride,325,status,v.hint>GUIDE_HOLD?0xffba75:0x61efd1);
     for(int j=363;j<369;j++)for(int x=0;x<516&&x<516*audio.progress/100;x++)
         memcpy(dst+j*stride+(382+x)*4,"\x61\xef\xd1",3);
 }
+static void tile(unsigned char *dst,unsigned stride,int x,int y,int w,int h,unsigned rgb){
+    for(int j=0;j<h;j++){
+        unsigned char *p=dst+(y+j)*stride+4*x;
+        for(int i=0;i<w;i++,p+=4){
+            p[0]=rgb>>16;p[1]=rgb>>8;p[2]=rgb;p[3]=255;
+        }
+    }
+}
+static void button(unsigned char *dst,unsigned stride,int x,int y,int w,int h,const char *s,unsigned bg,unsigned ink){
+    tile(dst,stride,x+3,y,w-6,h,bg);
+    tile(dst,stride,x,y+3,w,h-6,bg);
+    centered(dst,stride,x+w/2,y+h/2-16,s,ink);
+}
+static const unsigned fret_rgb[]={0x52eb98,0xff665c,0xffd65e,0x589fff,0xff994a};
+static void marks(unsigned char *dst,unsigned stride,int cx,int y,int mask,int step,int h){
+    for(int i=0;i<5;i++)
+        tile(dst,stride,cx+(i-2)*step-step/2,y,step-2,h,mask&(1<<i)?fret_rgb[i]:0x314159);
+}
+static void draw_board(unsigned char *dst,unsigned stride,const MenuView *v){
+    const unsigned ink=0xe6efff,mint=0x61efd1,dark=0x0b1524,muted=0x9ab0cd,key=0x20344c;
+    char buf[96];
+    button(dst,stride,20,14,166,60,"< Settings",key,ink);
+    button(dst,stride,202,14,150,60,"Note",v->chord?key:mint,v->chord?ink:dark);
+    button(dst,stride,356,14,154,60,"Chord",v->chord?mint:key,v->chord?dark:ink);
+    button(dst,stride,526,14,164,60,"Clear",key,ink);
+    button(dst,stride,720,14,94,60,"<",key,mint);
+    button(dst,stride,994,14,94,60,">",key,mint);
+    if(v->current<0)snprintf(buf,sizeof buf,"%d rules",v->total);
+    else snprintf(buf,sizeof buf,"%d / %d",v->current+1,v->total);
+    centered(dst,stride,904,28,buf,ink);
+    button(dst,stride,1104,14,156,60,"Reset rule",key,v->output?0xffac8f:muted);
+    char names[64]={0};
+    for(int s=0;s<6;s++)if(v->shape.fret[s]){
+        char n[12];note(n,open_notes[s]+v->shape.fret[s]-1);
+        if(*names)strcat(names,"   ");
+        strcat(names,n);
+    }
+    if(*names)snprintf(buf,sizeof buf,"Selected    %s",names);
+    else strcpy(buf,"FRETBOARD     /     Choose a position");
+    line(dst,stride,83,buf,mint);
+    for(int f=0;f<22;f++){
+        int x=84+f*52;
+        snprintf(buf,sizeof buf,"%d",f);
+        bool dot=f==3||f==5||f==7||f==9||f==12||f==15||f==17||f==19||f==21;
+        centered(dst,stride,x+26,119,buf,dot?mint:muted);
+        for(int s=0;s<6;s++){
+            int y=154+(5-s)*50;
+            if(!f){note(buf,open_notes[s]);centered(dst,stride,45,y+8,buf,ink);}
+            int mask=v->cells[s*22+f];
+            bool selected=v->shape.fret[s]==f+1;
+            unsigned bg=selected?0xe7f3ff:!f?0x253953:dot?0x182d42:0x122136;
+            tile(dst,stride,x+1,y+1,50,48,bg);
+            char n[12];note(n,open_notes[s]+f);n[strlen(n)-1]=0;
+            unsigned fg=selected?dark:mask&&!(mask&(mask-1))?fret_rgb[__builtin_ctz(mask)]:ink;
+            centered(dst,stride,x+26,y+3,n,fg);
+            marks(dst,stride,x+27,y+36,mask,9,7);
+        }
+    }
+    tile(dst,stride,135,154,3,300,muted);
+    snprintf(buf,sizeof buf,"OUTPUT     /     %s",v->output?"Custom":"Automatic");
+    centered(dst,stride,185,472,buf,ink);
+    const char *labels[]={"Green","Red","Yellow","Blue","Orange"};
+    for(int i=0;i<5;i++)centered(dst,stride,470+i*128,472,labels[i],fret_rgb[i]);
+    snprintf(buf,sizeof buf,"%d voice%s",v->voices,v->voices==1?"":"s");
+    centered(dst,stride,1152,472,buf,muted);
+    for(int i=0;i<31;i++){
+        int x=24+(i<15?i:i-15)*77,y=i<15?522:586;
+        bool active=v->output==palette[i];
+        tile(dst,stride,x+2,y+2,73,58,active?mint:key);
+        if(active)tile(dst,stride,x+5,y+5,67,52,dark);
+        marks(dst,stride,x+39,y+14,palette[i],12,34);
+    }
+    line(dst,stride,668,v->help,muted);
+}
+static void draw_settings(unsigned char *dst,unsigned stride,const MenuView *v){
+    const unsigned light=0xe6efff,mint=0x61efd1,dark=0x0b1524,muted=0x9ab0cd,key=0x20344c;
+    tile(dst,stride,0,0,1280,720,dark);
+    if(v->board){draw_board(dst,stride,v);return;}
+    if(v->editing){
+        line(dst,stride,24,"Input device name",mint);
+        button(dst,stride,140,80,1000,58,*v->entry?v->entry:"Automatic",key,light);
+        for(int i=0;menu_chars[i];i++){
+            char s[]={menu_chars[i],0};
+            button(dst,stride,142+i%10*100,168+i/10*50,96,46,*s==' '?"Space":s,0x182b43,light);
+        }
+        const char *actions[]={"Cancel","Clear","Backspace","Done"};
+        for(int i=0;i<4;i++)button(dst,stride,142+i*250,592,246,66,actions[i],i==3?mint:key,i==3?dark:light);
+        return;
+    }
+    tile(dst,stride,0,0,328,720,0x101e30);
+    centered(dst,stride,164,30,"RIITARRD   /   SETTINGS",mint);
+    for(int i=0;i<PAGES;i++){
+        bool active=v->page==i;
+        button(dst,stride,28,94+i*49,274,45,menu_pages[i],active?0x184651:0x101e30,active?mint:muted);
+        if(active)tile(dst,stride,28,102+i*49,4,28,mint);
+    }
+    char title[64];
+    snprintf(title,sizeof title,"%02d     /     %s",v->page+1,menu_pages[v->page]);
+    centered(dst,stride,736,41,title,light);
+    if(v->page==0||v->page==10)button(dst,stride,1010,24,236,66,"Fretboard >",key,mint);
+    for(int i=0;i<LINES;i++){
+        if(!*v->label[i])continue;
+        int y=114+i*70;
+        bool locked=(v->page==9&&i==2)||(v->page==10&&i>1);
+        bool edit=v->page==1&&i>=3;
+        tile(dst,stride,346,y,900,63,0x122237);
+        centered(dst,stride,536,y+16,v->label[i],light);
+        if(!locked&&!edit){
+            button(dst,stride,726,y+4,80,55,"-",key,mint);
+            button(dst,stride,1166,y+4,80,55,"+",key,mint);
+        }
+        if(edit)button(dst,stride,726,y+4,520,55,v->value[i],key,mint);
+        else centered(dst,stride,986,y+16,v->value[i],locked?muted:mint);
+    }
+    centered(dst,stride,796,550,v->help,muted);
+    button(dst,stride,346,608,219,74,"Cancel",key,light);
+    button(dst,stride,610,608,320,74,"Undo all edits",key,light);
+    button(dst,stride,996,608,250,74,"Save and apply",mint,dark);
+}
 void deck_draw(unsigned char *dst,unsigned stride,Surface view,int link,int guitar){
     if(!dst||stride<5120)return;
+    if(view.menu.open){draw_settings(dst,stride,&view.menu);return;}
     for(int y=0;y<720;y++)memcpy(dst+y*stride,base[y],5120);
     if(guitar<0||guitar>=16)guitar=0;
     if(link<0||link>3)link=0;
@@ -120,7 +255,15 @@ void deck_draw(unsigned char *dst,unsigned stride,Surface view,int link,int guit
         memcpy(dst+(y+11)*stride+547*4,labels[link][y]+45*4,270*4);
         memcpy(dst+(y+292)*stride+460*4,labels[guitar+5][y],1440);
     }
+    if(*view.pairing){
+        bool sync=!strcmp(view.pairing,"Press red SYNC");
+        int y=sync||guitar==13?302:253;
+        tile(dst,stride,459,y,362,36,0x0c1524);
+        line(dst,stride,y+2,view.pairing,sync?0x61efd1:0xffba75);
+    }
     int phase=view.audio.cal;
+    if(phase==CAL_IDLE||phase>CAL_CHORD)
+        button(dst,stride,224,13,128,56,"Settings",0x184651,0x61efd1);
     if(phase>CAL_IDLE && phase<CAL_COUNT){
         for(int y=0;y<110;y++)memcpy(dst+(y+250)*stride+454*4,guide[phase][y],372*4);
         if(phase<=CAL_CHORD){
@@ -134,14 +277,20 @@ void deck_draw(unsigned char *dst,unsigned stride,Surface view,int link,int guit
         }
     }
     if(phase>=CAL_TUNE&&phase<=CAL_SAVED)wizard(dst,stride,view.audio);
-    if(phase==CAL_IDLE&&view.audio.notes.match){
+    if(phase==CAL_IDLE&&(view.audio.notes.match||view.audio.notes.hz>0)){
         int row=view.audio.notes.match-1;
-        char label[64]="AUX   /   Pitch fallback";
+        char label[96]="AI   /   Phase tracking";
+        if(row==-3)strcpy(label,"AUX   /   Shared mapping");
+        if(row==-2)strcpy(label,"AUX   /   Pitch fallback");
         if(row>=0&&row<POSITIONS)
             snprintf(label,sizeof label,"AUX   /   String %d   /   Fret %d",6-row/22,row%22);
         else if(row>=POSITIONS&&row<ROWS){
             static const char *shape[]={"xxxx00","xxx000","xx0000","03000x"};
             snprintf(label,sizeof label,"AUX   /   Chord %s",shape[row-POSITIONS]);
+        }
+        if(view.audio.notes.hz>0){
+            size_t n=strlen(label);
+            snprintf(label+n,sizeof label-n,"   %.2f Hz   %+.2f",view.audio.notes.hz,view.audio.notes.delta);
         }
         line(dst,stride,203,label,row<0?0xffba75:0x61efd1);
     }

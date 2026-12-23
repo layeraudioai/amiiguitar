@@ -10,14 +10,15 @@
 #include <math.h>
 #include <malloc.h>
 #include "pickup.h"
+#include "settings.h"
 extern void app_log(const char *,...);
 static Thread thread;
 static bool started;
 static Calibration run;
 static AuxProfile profile;
 static bool have_profile;
-static atomic_bool requested;
-static int prior_mode;
+static atomic_bool requested,skip_chords;
+static int prior_mode,startup;
 static atomic_int cal_status,progress,aux_gate;
 static atomic_uint_fast64_t feedback_until;
 static void feedback(int status);
@@ -28,10 +29,11 @@ static Mutex lock;
 static Pickup snapshot;
 static uint64_t published;
 static PitchConfig cfg;
+static FretMap mappings;
 static int hysteresis=9,gain=12;
 static int raw_l,raw_r,selected_channel;
 static bool mono;
-static bool retry_allowed=true;
+static bool retry_allowed=true,use_profile=true;
 static int dbpeak(int value){
     return value?(int)lrintf(20*log10f(value/32768.f)):-100;
 }
@@ -42,7 +44,11 @@ static void feedback(int status){
     progress=0;
     cal_status=status;
 }
+void pickup_skip_chords(void){
+    if(requested&&cal_status==CAL_CHORD)skip_chords=true;
+}
 void pickup_calibrate(void){
+    skip_chords=false;
     if(!started){feedback(CAL_DEVICE);return;}
     if(requested){
         requested=false;
@@ -84,6 +90,9 @@ Pickup pickup_read(void){
 }
 static void configure(void){
     cfg=pitch_defaults();
+    mappings.count=0;cfg.map=&mappings;
+    startup=0;hysteresis=9;gain=12;retry_allowed=use_profile=true;
+    memset(names,0,sizeof names);
     FILE *f=fopen("sdmc:/switch/riitarrd/audio.txt","r");
     if(!f)return;
     char line[320],key[32],val[256];
@@ -96,9 +105,25 @@ static void configure(void){
             const char *colors="GRYBO";
             for(int i=0;i<46;i++)cfg.color[i]=strchr(colors,val[i%12])-colors;
         }
+        if(!strcmp(key,"FRET_MAP")){
+            Fingering shape={0};
+            int mask;
+            if(sscanf(val,"%hhu %hhu %hhu %hhu %hhu %hhu %d",
+                &shape.fret[0],&shape.fret[1],&shape.fret[2],&shape.fret[3],
+                &shape.fret[4],&shape.fret[5],&mask)==7)map_set(&mappings,shape,mask);
+            continue;
+        }
         char *end;
         long n=strtol(val,&end,10);
         if(*end||end==val)continue;
+        if(!strcmp(key,"START_INPUT")&&n>=0&&n<=3)startup=n;
+        if(!strcmp(key,"HIGH_E_DB")&&n>=0&&n<=12)cfg.high_db=n;
+        if(!strcmp(key,"PITCH_AI"))cfg.ai=n==1;
+        if(!strcmp(key,"PHASE_BLEND")&&n>=0&&n<=100)cfg.blend=n;
+        if(!strcmp(key,"LOCK_CENTS")&&n>=0&&n<=25)cfg.margin=n;
+        if(!strcmp(key,"AI_CONFIDENCE")&&n>=50&&n<=99)cfg.confidence=n;
+        if(!strcmp(key,"USE_PROFILE"))use_profile=n!=0;
+        if(!strcmp(key,"RESPONSE")&&n>=-1&&n<=1)cfg.response=n;
         if(!strcmp(key,"OPEN_DB")&&n>=-60&&n<=-6)cfg.open_db=n;
         if(!strcmp(key,"HYST_DB")&&n>=1&&n<=20)hysteresis=n;
         if(!strcmp(key,"CUT_MS")&&n>=10&&n<=150)cfg.cut_ms=n;
@@ -249,7 +274,7 @@ reopen:
             if(training)cal_start(&run);
             calibrating=training;
         }
-        bool tuned=aux&&have_profile&&!training;
+        bool tuned=aux&&use_profile&&have_profile&&!training;
         int channel=tuned?profile.channel:cfg.channel;
         int sensitivity=tuned?profile.gain:gain;
         // Use a single channel. Averaging can cancel a balanced input.
@@ -261,7 +286,7 @@ reopen:
         raw_r=pk[1]>raw_r*9/10?pk[1]:raw_r*9/10;
         live.channel=selected_channel;
         live.poly=tuned&&profile.poly?profile.poly:cfg.poly;
-        live.response=tuned?profile.response:0;
+        live.response=tuned?profile.response:cfg.response;
         live.table=tuned?&profile.table:NULL;
         for(int i=0;i<46;i++)live.color[i]=tuned&&profile.poly?profile.bands[i%12]:cfg.color[i];
         // Apply sensitivity as a gate offset so loud PCM never clips.
@@ -273,7 +298,9 @@ reopen:
         Notes notes={0};
         if(training){
             static AuxProfile proposed;
-            int step=cal_feed(&run,data,channels,&proposed);
+            bool skip=atomic_exchange(&skip_chords,false)&&run.step==CAL_CHORD;
+            int step=skip?cal_skip_chords(&run,&proposed,cfg.poly):
+                          cal_feed(&run,data,channels,&proposed);
             pitch.level=run.probe[active].level;
             if(frames%25==0&&step>=CAL_TUNE&&step<=CAL_SINGLE){
                 CalView v=run.view;
@@ -286,7 +313,7 @@ reopen:
                     if(step==CAL_SAVED){
                         if(cal_save(proposed)){
                             profile=proposed;have_profile=true;
-                            aux_gate=profile.threshold;
+                            aux_gate=use_profile?profile.threshold:cfg.open_db;
                             app_log("AUX calibrated channel=%d gain=%d gate=%d hyst=%d cut=%d",
                                     profile.channel,profile.gain,profile.threshold,profile.hyst,profile.cut);
                         }else step=CAL_FILE;
@@ -337,11 +364,12 @@ static void worker(void *arg){
         else{publish(0,-100,(Notes){0});svcSleepThread(15000000);}
     }
 }
-void pickup_start(void){
+static void start_mode(int mode){
+    stopping=false;
     mutexInit(&lock);
-    configure();threshold=cfg.open_db;
+    configure();threshold=cfg.open_db;wanted=mode<0?startup:mode;
     have_profile=cal_load(&profile);
-    aux_gate=have_profile?profile.threshold:cfg.open_db;
+    aux_gate=have_profile&&use_profile?profile.threshold:cfg.open_db;
     publish(0,-100,(Notes){0});
     Result rc=threadCreate(&thread,worker,NULL,NULL,96*1024,0x30,-2);
     if(R_SUCCEEDED(rc)){
@@ -351,6 +379,7 @@ void pickup_start(void){
     started=R_SUCCEEDED(rc);
     if(!started)app_log("Audio: worker error %08x",rc);
 }
+void pickup_start(void){start_mode(-1);}
 void pickup_controls(bool cycle,int delta){
     if(cycle){
         if(atomic_exchange(&requested,false))feedback(CAL_CANCEL);
@@ -366,5 +395,20 @@ void pickup_controls(bool cycle,int delta){
 }
 void pickup_stop(void){
     stopping=true;
-    if(started){threadWaitForExit(&thread);threadClose(&thread);}
+    if(started){threadWaitForExit(&thread);threadClose(&thread);started=false;}
+}
+
+void pickup_export(Preferences *p){
+    p->map=mappings;
+    p->audio=cfg;p->audio.map=NULL;p->audio.open_db=threshold;p->gain=gain;p->hyst=hysteresis;
+    p->retry=retry_allowed;p->enabled=use_profile;p->mode=wanted;p->startup=startup;
+    memcpy(p->device,names,sizeof names);
+    p->calibrated=cal_load(&p->aux);
+    if(p->calibrated&&use_profile)p->aux.threshold=aux_gate;
+    else if(wanted==MIC_JACK)p->audio.open_db=aux_gate;
+}
+void pickup_reload(int mode){
+    pickup_stop();
+    requested=false;skip_chords=false;cal_status=CAL_IDLE;
+    start_mode(mode);
 }

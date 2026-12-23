@@ -17,6 +17,7 @@
 #include "nx_bt.h"
 #include "references.h"
 #include "deck.h"
+#include "guitar_bonds.h"
 static Surface view;
 static Mutex view_lock,log_mutex;
 static atomic_uint battery_byte_atomic;
@@ -69,12 +70,49 @@ static void update_input(void){
         HidTouchState t=ts.touches[i];
         contacts[i]=(Contact){t.finger_id,t.x,t.y};
     }
+    static Editor editor;
+    static bool wait_release,was_down;
+    bool first=count&&!was_down;
+    was_down=count>0;
+    if(wait_release){
+        if(count)return;
+        wait_release=false;
+    }
+    int tx=count?contacts[0].x:0,ty=count?contacts[0].y:0;
+    if(first&&!editor.view.open&&tx>=224&&tx<352&&ty>=10&&ty<72){
+        int phase=pickup_read().cal;
+        if(phase<CAL_WAIT||phase>CAL_CHORD){
+            controller_state_init(controller_state_get());
+            guitar_link(false);
+            settings_begin(&editor);
+            fingers=(Gesture){0};previous=0;exit_start=0;
+        }
+    }
+    if(editor.view.open){
+        int action=settings_touch(&editor,tx,ty,count>0,(uint32_t)now_ms());
+        if(action!=MENU_WAIT){
+            if(action==MENU_SAVED){
+                guitar_reload();
+                pickup_reload(editor.draft.mode);
+            }
+            guitar_link(port_connected);
+            editor.view.open=false;wait_release=true;
+        }
+        mutexLock(&view_lock);
+        view=(Surface){.menu=editor.view};
+        mutexUnlock(&view_lock);
+        return;
+    }
     Surface out=touchscreen(&fingers,contacts,count);
     if((out.local&~previous)&(1u<<SCAN_KEY))guitar_find();
     unsigned tapped=out.local&~previous;
     if(tapped&(1u<<CAL_KEY))pickup_calibrate();
     pickup_controls((tapped>>MIC_KEY)&1,2*((int)((tapped>>HARD_KEY)&1)-(int)((tapped>>SOFT_KEY)&1)));
     out.audio=pickup_read();
+    static bool touching_skip;
+    bool skip=skip_touch(contacts,count);
+    if(skip&&!touching_skip&&out.audio.cal==CAL_CHORD)pickup_skip_chords();
+    touching_skip=skip;
     previous=out.local;
     padUpdate(&pad);
     uint64_t k=padGetButtons(&pad);
@@ -91,14 +129,11 @@ static void update_input(void){
         if(!exit_start)exit_start=ms;
         if(ms-exit_start>=1400)quit=true;
     }else exit_start=0;
-    guitar_read(&guitar);
-    GuitarFrame signal=guitar_audio(out.audio.notes.mask,out.audio.notes.strum);
+    guitar=guitar_output(out.audio.notes.mask,out.audio.notes.strum,
+        out.audio.mode>=MIC_JACK&&out.audio.mode<=MIC_USB&&out.audio.channel&&
+        !(out.audio.cal>=CAL_WAIT&&out.audio.cal<=CAL_CHORD));
+    snprintf(out.pairing,sizeof out.pairing,"%s",guitar_detail());
     out.pad=combine(handheld,guitar,out.pad);
-    if(out.audio.notes.mask){
-        for(int i=0;i<3;i++)out.pad.buttons[i]|=signal.buttons[i];
-        if(signal.y)out.pad.y=signal.y;
-        if((out.pad.buttons[2]&3)==3)out.pad.buttons[2]&=~3;
-    }
     GuitarFrame a=out.pad;
     controller_state_t *state=controller_state_get();
     state->right_buttons=a.buttons[0];state->shared_buttons=a.buttons[1];state->left_buttons=a.buttons[2];
@@ -144,7 +179,7 @@ static void bluetooth_worker(void *arg) {
         }
         hci_set_bd_addr(port_identity);
         const btstack_tlv_t *tlv=btstack_tlv_posix_init_instance(&tlv_context,"sdmc:/switch/riitarrd/bonds.tlv");
-        hci_set_link_key_db(btstack_link_key_db_tlv_get_instance(tlv,&tlv_context));
+        hci_set_link_key_db(guitar_bonds(btstack_link_key_db_tlv_get_instance(tlv,&tlv_context)));
         observer.callback=observe_hci;hci_add_event_handler(&observer);
         hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
         guitar_init();
@@ -180,7 +215,7 @@ int main(int argc,char **argv){
     mkdir("sdmc:/switch/riitarrd",0777);
     rename("sdmc:/switch/riitarrd/riitarrd.log","sdmc:/switch/riitarrd/previous.log");
     FILE *log=fopen("sdmc:/switch/riitarrd/riitarrd.log","w");if(log)fclose(log);
-    app_log("riitarrd 1.8.1");
+    app_log("riitarrd 1.10.0");
     if(R_FAILED(romfsInit()))return 1;
     bool loaded=deck_load("romfs:/deck.bin","romfs:/states.bin");
     romfsExit();

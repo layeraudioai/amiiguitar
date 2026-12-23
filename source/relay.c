@@ -74,3 +74,11 @@ GuitarFrame combine(GuitarFrame a,GuitarFrame b,GuitarFrame c){
     a.rx=strongest(a.rx,b.rx,c.rx); a.ry=strongest(a.ry,b.ry,c.ry);
     return a;
 }
+
+bool skip_touch(const Contact *points,int count){
+    for(int i=0;i<count;i++){
+        int x=points[i].x,y=points[i].y;
+        if(x>=SKIP_X&&x<SKIP_X+SKIP_W&&y>=SKIP_Y&&y<SKIP_Y+SKIP_H)return true;
+    }
+    return false;
+}

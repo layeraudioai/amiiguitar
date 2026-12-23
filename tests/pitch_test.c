@@ -60,12 +60,51 @@ int main(void){
         if(tick>=27)assert(!n.mask&&!n.strum);
     }
     assert(pulses==3);
+    // A 28% amplitude second string used to fall below the power cutoff.
+    Pitch weak={0};
+    for(int t=0;t<40;t++){
+        tone(t,59,0,0,8000,0);
+        for(int j=0;j<HOP;j++)
+            data[j]+=2240*sin(6.28318530718*329.62756*(t*HOP+j)/48000);
+        pitch_step(&weak,&cfg,data,1);
+        if(t>10)assert(weak.held==((1ULL<<19)|(1ULL<<24)));
+    }
     cfg.channel=2;
     for(int i=0;i<25;i++){
         tone(i,45,0,0,4500,0);
         for(int j=HOP-1;j>=0;j--){data[2*j+1]=data[j];data[2*j]=0;}
         Notes n=pitch_step(&p,&cfg,data,2);
         if(i>=8)assert(n.mask==2);
+    }
+    FretMap map={0};
+    cfg.map=&map;
+    for(int ai=0;ai<=1;ai++)for(int mask=1;mask<=31;mask++){
+        cfg.ai=ai;
+        assert(map_set(&map,(Fingering){{0,1,3,0,2,0}},mask));
+        assert(map_set(&map,(Fingering){{0,0,0,0,0,1}},mask));
+        for(int single=0;single<=1;single++){
+            Pitch live={0};
+            int attacks=0;
+            bool last=false;
+            for(int t=0;t<24;t++){
+                if(single)tone(t,64,0,0,8500,0);
+                else tone(t,45,52,60,8500,0);
+                Notes out=pitch_step(&live,&cfg,data,1);
+                if(out.strum&&!last)attacks++;
+                last=out.strum;
+                if(t>=10||out.strum)assert(out.mask==(unsigned)mask);
+            }
+            assert(attacks==1);
+        }
+    }
+    assert(map.count==2);
+    assert(map_set(&map,(Fingering){{0,1,3,0,2,0}},0));
+    assert(map_set(&map,(Fingering){{0,1,0,0,0,0}},24));
+    Pitch inherited={0};
+    for(int t=0;t<24;t++){
+        tone(t,45,52,60,8500,0);
+        Notes out=pitch_step(&inherited,&cfg,data,1);
+        if(t>=10)assert(out.mask==(24u|(1u<<cfg.color[12])|(1u<<cfg.color[20])));
     }
     if(errors)return 1;
     puts("PASS: E2-C#6, 46 pitches, three chords, hold, single strum, mute");

@@ -14,11 +14,12 @@ static void feed(double note){
         assert(0);
     }
 }
+static bool adaptive;
 static void replay(const AuxProfile *a,int row,int expected,unsigned mask){
     Calibration sim={.step=row<POSITIONS?CAL_SINGLE:CAL_CHORD};
     sim.view.index=row<POSITIONS?row:row-POSITIONS;
     PitchConfig cfg=pitch_defaults();
-    cfg.poly=a->poly;cfg.response=a->response;cfg.table=&a->table;cfg.channel=2;
+    cfg.ai=adaptive;cfg.poly=a->poly;cfg.response=a->response;cfg.table=&a->table;cfg.channel=2;
     for(int i=0;i<46;i++)cfg.color[i]=a->bands[i%12];
     Pitch pitch={0};
     int16_t data[HOP*2];
@@ -32,6 +33,7 @@ static void replay(const AuxProfile *a,int row,int expected,unsigned mask){
     }
     if(out.mask!=mask||pitch.matched!=expected+1)
         fprintf(stderr,"row %d matched %d mask %u expected %d %u\n",row,pitch.matched-1,out.mask,expected,mask);
+    if(strums!=1)fprintf(stderr,"row %d strums %d\n",row,strums);
     assert(out.mask==mask&&pitch.matched==expected+1&&strums==1);
     memset(data,0,sizeof data);
     for(int t=0;t<6;t++)out=pitch_step(&pitch,&cfg,data,2);
@@ -54,6 +56,9 @@ static void check_rows(AuxProfile a){
     for(int i=132;i<136;i++)
         replay(&stored,i,i,stored.table.row[i].mask);
     stored.table.row[5]=stored.table.row[22];
+    if(adaptive)replay(&stored,22,-3,16);
+    else replay(&stored,22,-1,2);
+    stored.table.row[5].mask=1;
     replay(&stored,22,-1,2);
     stored.table.row[5].mask=3;
     assert(!cal_save(stored));
@@ -63,7 +68,20 @@ static void check_rows(AuxProfile a){
     assert(cal_save(a));
 }
 int main(void){
-    pitch_prepare();cal_start(&c);
+    pitch_prepare();
+    // Same E4, 8 dB above the measured floor, on B fret 5 and high E open.
+    for(int row=93;row<=110;row+=17){
+        Calibration test={.step=CAL_SINGLE,.channel=2,.noise={-27,-27}};
+        test.view.index=row;
+        for(int t=0;t<35&&test.view.index==row;t++){
+            int16_t data[HOP*2];
+            signal_block(&test,data,t,64);
+            cal_feed(&test,data,2,&profile);
+        }
+        assert(test.view.index==row+(row==110));
+    }
+    cal_start(&c);
+    assert(cal_skip_chords(&c,&profile,5)==CAL_QUIET);
     for(int i=0;i<300;i++)feed(0);
     for(int i=0;i<55;i++)feed(45.4);
     assert(c.step==CAL_TUNE&&c.view.index==0&&c.view.hint==GUIDE_DETUNED);
@@ -84,7 +102,27 @@ int main(void){
     while(c.view.hint==GUIDE_DAMP)feed(0);
     for(int i=0;i<60;i++)feed(59);
     assert(c.step==CAL_CHORD&&!c.view.index&&!profile.poly);
+    Calibration skip=c;
+    AuxProfile partial={0};
+    assert(cal_skip_chords(&skip,&partial,5)==CAL_SAVED);
+    assert(cal_save(partial)&&cal_load(&partial)&&partial.poly==5);
+    for(int i=0;i<ROWS;i++)assert(partial.table.row[i].quality==(i<POSITIONS?100:0));
+    while(c.view.index==0&&c.stable<6)feed(0);
+    int before=c.stable;
+    c.probe[c.channel-1].settle=40;
+    for(int i=0;i<3;i++)feed(0);
+    assert(c.stable==before&&c.misses==3);
     while(c.step==CAL_CHORD&&c.view.index<3)feed(0);
+    skip=c;
+    for(int i=0;i<20;i++){
+        int16_t d[HOP*2];
+        signal_block(&skip,d,i,0);
+        cal_feed(&skip,d,2,&partial);
+    }
+    assert(skip.stable>0);
+    assert(cal_skip_chords(&skip,&partial,4)==CAL_SAVED);
+    assert(cal_save(partial)&&cal_load(&partial)&&partial.poly==4);
+    assert(partial.table.row[134].quality>=50&&!partial.table.row[135].quality);
     Calibration alternate=c;
     while(c.step==CAL_CHORD)feed(0);
     AuxProfile limited={0};
@@ -106,6 +144,7 @@ int main(void){
     AuxProfile loaded={0};
     assert(cal_load(&loaded)&&!memcmp(&profile,&loaded,sizeof loaded));
     check_rows(loaded);
+    adaptive=true;check_rows(loaded);
     loaded.poly=6;assert(!cal_save(loaded));
     assert(cal_load(&loaded)&&loaded.poly==5);
     FILE *f=fopen(PROFILE_PATH,"w");assert(f);
@@ -114,5 +153,5 @@ int main(void){
     f=fopen(PROFILE_PATH,"w");assert(f);
     fputs("AUX2 2 20 -30 8 20 3 1 000000000000\n",f);fclose(f);
     assert(!cal_load(&loaded));
-    puts("PASS: tuning, duplicate anchors, damp, 132 positions, incomplete and full chords, independent fret and chord replay, ambiguous fallback, AUX1/2/3");
+    puts("PASS: tuning, duplicate anchors, damp, 132 positions, brief dropout, skip all or remaining chords, incomplete and full chords, independent fret and chord replay, ambiguous fallback, AUX1/2/3");
 }

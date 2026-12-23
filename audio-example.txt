@@ -1,8 +1,10 @@
-# Copy to /switch/riitarrd/audio.txt to override defaults. Input always starts off.
+# Copy to /switch/riitarrd/audio.txt to override defaults. Input starts off by default.
 # Chromatic order E F F# G G# A A# B C C# D D# with G R Y B O for the five frets.
 BANDS GGGRRRYYBBOO
 # Opening threshold in dBFS. Gate closes HYST_DB lower.
 OPEN_DB -32
+# Additional sensitivity for clear E4 through C#6 notes (0..12 dB).
+HIGH_E_DB 6
 HYST_DB 9
 CUT_MS 20
 STRUM_MS 40
@@ -19,3 +21,14 @@ GAIN_DB 12
 # Retry one second of digital zeros with the system audio input target enabled.
 # Set to 0 to keep the default session unchanged.
 AUX_RETRY 1
+
+# Input at launch 0 off, 1 AUX, 2 line, 3 USB
+START_INPUT 0
+# Adaptive phase + trained mapping (0 standard, 1 adaptive)
+PITCH_AI 0
+PHASE_BLEND 80
+LOCK_CENTS 8
+AI_CONFIDENCE 75
+USE_PROFILE 1
+# Chord sensitivity -1 strict, 0 balanced, 1 sensitive
+RESPONSE 0

@@ -58,7 +58,8 @@ void svcSleepThread(int64_t ns){
     wanted=0;
 }
 Result audinGetReleasedAudioInBuffer(AudioInBuffer **b,u32 *n){
-    if(pattern==6){
+    if(pattern>=6){
+        if(pattern==7&&pickup_read().cal==CAL_CHORD)pickup_skip_chords();
         assert(!pickup_read().notes.mask && !pickup_read().notes.strum);
         assert(tick<6500);
         if(pickup_read().cal==CAL_SAVED){
@@ -121,5 +122,17 @@ int main(void){
     pickup_calibrate();capture(MIC_JACK);
     AuxProfile stored;
     assert(cal_load(&stored)&&stored.channel==2&&stored.threshold==aux_gate);
+    assert(stored.table.row[132].quality);
+    pattern=7;pickup_calibrate();capture(MIC_JACK);
+    assert(cal_load(&stored)&&!stored.table.row[132].quality&&stored.table.row[131].quality==100);
+    FILE *audio=fopen("sdmc:/switch/riitarrd/audio.txt","w");assert(audio);
+    fputs("FRET_MAP 0 1 3 0 2 0 25\nFRET_MAP 0 0 0 0 0 0 31\nHIGH_E_DB 8\nPITCH_AI 1\nSTART_INPUT 2\nLOCK_CENTS 11\nPHASE_BLEND 77\nAI_CONFIDENCE 65\nUSE_PROFILE 0\n",audio);
+    fclose(audio);
+    pickup_reload(MIC_JACK);
+    Preferences loaded={0};pickup_export(&loaded);
+    assert(loaded.map.count==1&&loaded.map.rule[0].mask==25&&loaded.map.rule[0].shape.fret[2]==3);
+    assert(loaded.audio.high_db==8&&loaded.audio.ai&&loaded.audio.margin==11&&loaded.audio.blend==77&&loaded.audio.confidence==65);
+    assert(loaded.mode==MIC_JACK&&loaded.startup==2&&!loaded.enabled);
+    pickup_stop();pickup_start();assert(wanted==MIC_LINE);
     pickup_stop();puts("PASS: simulated jack, dedicated line, absent line, AUX retry and cleanup and USB capture, queue reuse, stall, open failure, weak and silent channels, opposite polarity");
 }

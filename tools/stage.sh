@@ -8,7 +8,8 @@ if [ ! -s riitarrd.nro ] || [ "$(dd if=riitarrd.nro bs=1 skip=16 count=4 2>/dev/
 fi
 mkdir -p "$out"
 cp riitarrd.nro "$out/riitarrd.nro"
-cp guitar.txt "$out/strum-ly.txt"
+cp switch/riitarrd/guitar.txt "$out/guitar.txt"
+cp profiles/strum-ly.txt "$out/strum-ly.txt"
 cp audio-example.txt "$out/audio-example.txt"
 cp profiles/strum-dpad.txt "$out/strum-dpad.txt"
 echo "Ready to copy dist/switch to the SD root."

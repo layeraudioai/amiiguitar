@@ -20,8 +20,10 @@ typedef struct {
     Signature sum_features;
     Pitch probe[2];
     unsigned hist[2][101];
+    int misses;
     int anchor[5],hits[5],exact[3][4],score[3];
 } Calibration;
+int cal_skip_chords(Calibration *c,AuxProfile *out,int poly);
 void cal_start(Calibration *c);
 int cal_feed(Calibration *c,const int16_t *pcm,int channels,AuxProfile *out);
 bool cal_load(AuxProfile *out);

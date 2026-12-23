@@ -4,6 +4,7 @@
  * Changes: external HCI/UART initialization; no USB-PC timer; shutdown hook.
  */
 #include "btstack_hid.h"
+#include "guitar.h"
 
 #if CONFIG_SWITCH_CONTROLLER_BTSTACK
 
@@ -114,6 +115,7 @@ static void send_next_report(void)
                      msg[1], (unsigned)len, status, (unsigned)grip,
                      (unsigned long)input_report_count);
         }
+        guitar_report_sent();
         input_report_count++;
 
     }

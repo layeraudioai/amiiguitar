@@ -3,7 +3,11 @@
 #include <stdio.h>
 static unsigned char pixels[720][1280*4];
 int main(int argc,char **argv){
+    Contact skip={1,838,249};
+    assert(skip_touch(&skip,1)&&!skip_touch(NULL,0));
     Gesture state={0};
+    Surface touch=touchscreen(&state,&skip,1);
+    assert(!bits(touch.pad)&&!touch.local);
     Contact c[]={{0,182,240},{2,1000,524},{3,1192,342},{7,118,135},{8,440,450}};
     Surface v=touchscreen(&state,c,5);
     assert(v.pad.y==32767&&v.pad.rx==32767);
@@ -29,7 +33,11 @@ int main(int argc,char **argv){
     for(int i=1;i<CAL_COUNT;i++){
         Surface stage={.audio={.mode=MIC_JACK,.cal=i,.progress=62,.level=-23,
                         .guide={.index=0,.heard=40,.hz=82,.cents=0,.hint=GUIDE_HOLD},.threshold=-32,.channel=1,.left=-28,.right=-30}};
+        if(i==CAL_CHORD)stage.audio.guide=(CalView){.index=3,.hint=GUIDE_HOLD};
         deck_draw(pixels[0],5120,stage,2,0);
+        if(argc>4&&i==CAL_CHORD){
+            FILE *f=fopen(argv[4],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);
+        }
         if(argc>2 && i==CAL_SINGLE){
             FILE *f=fopen(argv[2],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);
         }
@@ -42,5 +50,9 @@ int main(int argc,char **argv){
             FILE *f=fopen(argv[3],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);
         }
     }
+    Surface failure={.pairing="Opening control  0x66"};
+    deck_draw(pixels[0],5120,failure,2,13);
+    if(argc>5){FILE *f=fopen(argv[5],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);}
+    deck_draw(pixels[0],5120,(Surface){.pairing="Press red SYNC"},2,1);
     puts("PASS: 24 controls, five fingers, stick tracking, release, D-pad, merging, rendering");
 }

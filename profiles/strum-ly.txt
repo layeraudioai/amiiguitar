@@ -1,0 +1,17 @@
+GREEN L
+RED R
+YELLOW ZL
+BLUE ZR
+ORANGE B
+PLUS PLUS
+MINUS X
+# LY uses the strum bar for the left stick Y axis. DPAD uses the UP and DOWN bindings.
+STRUM LY
+UP UP
+DOWN DOWN
+# Whammy analog axis RX -RX RY -RY OFF
+AXIS RX
+REST 15
+FULL 26
+# Optional additional digital whammy binding
+WHAMMY OFF

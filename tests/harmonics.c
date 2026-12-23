@@ -5,9 +5,9 @@
 static int failures;
 static void play(int midi,int cents,float f1,float f2,float f3,float f4){
     double f=440*exp2((midi-69+cents*.01)/12.);
-    for(int poly=1;poly<=5;poly+=4){
+    for(int ai=0;ai<=1;ai++)for(int poly=1;poly<=5;poly+=4){
         Pitch p={0};
-        PitchConfig cfg=pitch_defaults();cfg.poly=poly;
+        PitchConfig cfg=pitch_defaults();cfg.poly=poly;cfg.ai=ai;
         int16_t x[HOP];
         int errors=0,attacks=0;
         bool prev=false;

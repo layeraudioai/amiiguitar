@@ -16,6 +16,7 @@ static int percentile(const unsigned *h,unsigned percent){
     }
     return 0;
 }
+enum { CHORD_WINDOWS=24, RELIABLE=12, MAX_GAP=7 };
 static bool valid_table(const VoiceTable *t){
     for(int i=0;i<ROWS;i++){
         const Signature *s=&t->row[i];
@@ -28,6 +29,8 @@ static bool valid_table(const VoiceTable *t){
             if(j>=count&&(s->cents[j]||(count>1&&s->weight[j])))return false;
             total+=s->weight[j];
         }
+        // Skipped chord rows have no measurements and cannot match.
+        if(i>=POSITIONS&&!s->quality&&!total)continue;
         if(total<990||total>1010)return false;
     }
     return true;
@@ -73,7 +76,7 @@ static bool valid(const AuxProfile *profile){
         if(profile->bands[i]>4)return false;
         colors|=1u<<profile->bands[i];
     }
-    if(profile->poly && (profile->poly<2||profile->poly>5||profile->response< -1||profile->response>1||colors!=31))return false;
+    if(profile->poly && (profile->poly<1||profile->poly>5||profile->response< -1||profile->response>1||colors!=31))return false;
     return profile->channel>=1&&profile->channel<=2&&profile->gain>=0&&profile->gain<=36&&
         profile->threshold>=-60&&profile->threshold<=-6&&profile->hyst>=1&&profile->hyst<=20&&
         profile->cut>=10&&profile->cut<=100&&profile->threshold-profile->gain>=-84;
@@ -142,7 +145,7 @@ static void layout(Calibration *c,AuxProfile *p){
         for(int k=0;k<5;k++){
             int cost=distance(i,c->anchor[k]);
             if(!cost){p->bands[i]=k;break;}
-            for(int h=0;h<4;h++)for(int j=0;j<h+2;j++)if(pc(chords[h][j])==i)
+            for(int h=0;h<4;h++)if(c->learned.row[POSITIONS+h].quality)for(int j=0;j<h+2;j++)if(pc(chords[h][j])==i)
                 for(int r=0;r<h+2;r++)if(j!=r&&p->bands[pc(chords[h][r])]==k)
                     cost+=h+2<=p->poly?6:1;
             if(cost<best){best=cost;p->bands[i]=k;}
@@ -178,7 +181,7 @@ static void assign_rows(Calibration *c,AuxProfile *p){
         for(int j=0;j<46;j++)if(notes&(1ULL<<j))r->mask|=1<<p->bands[j%12];
         if(i<POSITIONS)continue;
         int h=i-POSITIONS;
-        r->quality=100*c->exact[p->response+1][h]/30;
+        r->quality=100*c->exact[p->response+1][h]/CHORD_WINDOWS;
         // Keep all mapped colors and fill collisions with unused colors
         // nearest to the chord in the player's five-note assignment.
         while(__builtin_popcount((unsigned)r->mask)<count){
@@ -194,14 +197,16 @@ static void assign_rows(Calibration *c,AuxProfile *p){
     }
     p->table.ready=true;
 }
-static void finish(Calibration *c,AuxProfile *p){
+static void finish(Calibration *c,AuxProfile *p,int skip_poly){
     int best=-100000;
     for(int i=0;i<3;i++){
         int poly=1;
-        for(int h=0;h<4&&c->exact[i][h]>=18;h++)poly++;
+        for(int h=0;h<4&&c->exact[i][h]>=RELIABLE;h++)poly++;
         int rank=poly*500+c->score[i]-(i!=1);
         if(rank>best){best=rank;p->poly=poly;p->response=i-1;}
     }
+    if(skip_poly)p->poly=clamp(skip_poly,1,5);
+    else if(p->poly<2)p->poly=2;
     c->view.poly=p->poly;
     layout(c,p);
     assign_rows(c,p);
@@ -215,17 +220,29 @@ static void finish(Calibration *c,AuxProfile *p){
     c->step=CAL_SAVED;
 }
 static void reset_take(Calibration *c,int hint){
+    c->misses=0;
     c->stable=c->sum=c->progress=c->quiet=0;
     c->view.hint=hint;
     c->sum_features=(Signature){0};
     memset(c->hits,0,sizeof c->hits);
     if(c->step==CAL_CHORD)for(int i=0;i<3;i++)c->exact[i][c->view.index]=0;
 }
+int cal_skip_chords(Calibration *c,AuxProfile *out,int poly){
+    if(c->step!=CAL_CHORD||!out)return c->step;
+    // Drop the incomplete trial only. Keep earlier accepted measurements.
+    reset_take(c,GUIDE_LISTEN);
+    finish(c,out,poly);
+    return c->step;
+}
+static void chord_gap(Calibration *c,int hint){
+    if(c->stable&&++c->misses<=MAX_GAP)return;
+    reset_take(c,hint);
+}
 static void advance(Calibration *c,AuxProfile *out){
     int count=c->step==CAL_TUNE?5:c->step==CAL_SINGLE?132:4;
     if(++c->view.index==count){
         c->view.index=0;
-        if(c->step==CAL_CHORD){finish(c,out);return;}
+        if(c->step==CAL_CHORD){finish(c,out,0);return;}
         c->step++;
     }
     reset_take(c,GUIDE_DAMP);
@@ -236,8 +253,9 @@ static void trial(Calibration *c,Pitch *p,AuxProfile *out){
     for(int i=0;i<n;i++)target|=1ULL<<(chords[h][i]-40);
     uint64_t found=p->candidate;
     if(__builtin_popcountll(found&target)<2){
-        reset_take(c,GUIDE_WRONG);return;
+        chord_gap(c,GUIDE_WRONG);return;
     }
+    c->misses=0;
     for(int j=0;j<n;j++)if(found&(1ULL<<(chords[h][j]-40)))c->hits[j]++;
     for(int i=0;i<3;i++){
         uint64_t mask=i==2?found:pitch_detect(p,5,i-1);
@@ -245,14 +263,12 @@ static void trial(Calibration *c,Pitch *p,AuxProfile *out){
     }
     c->view.hint=GUIDE_HOLD;
     sample_take(c,p,POSITIONS+h);
-    c->progress=100*++c->stable/30;
-    if(c->stable<30)return;
+    c->progress=100*++c->stable/CHORD_WINDOWS;
+    if(c->stable<CHORD_WINDOWS)return;
     // Each requested voice must be audible, even if the full chord
     // is too inconsistent to enable that many voices during play.
-    int best=0;
-    for(int i=0;i<3;i++)if(c->exact[i][h]>best)best=c->exact[i][h];
-    bool ok=h||best>=18;
-    for(int j=0;j<n;j++)if(c->hits[j]<5)ok=false;
+    bool ok=true;
+    for(int j=0;j<n;j++)if(c->hits[j]<3)ok=false;
     if(!ok){reset_take(c,GUIDE_RETRY);return;}
     for(int i=0;i<3;i++)c->score[i]+=c->exact[i][h];
     commit_take(c,POSITIONS+h);
@@ -265,6 +281,7 @@ int cal_feed(Calibration *c,const int16_t *pcm,int channels,AuxProfile *out){
     for(int k=0;k<channels;k++){
         if(c->channel&&c->channel!=k+1)continue;
         PitchConfig cfg=pitch_defaults();
+        cfg.high_db=0; // Use the measured room noise during training.
         cfg.channel=k+1;
         cfg.poly=c->step==CAL_CHORD?5:1;
         cfg.response=1;
@@ -303,10 +320,18 @@ int cal_feed(Calibration *c,const int16_t *pcm,int channels,AuxProfile *out){
     for(int i=0;i<HOP;i++)if(abs((int)pcm[i*channels+active])>=32760){
         *p=(Pitch){0};reset_take(c,GUIDE_HOT);return c->step;
     }
-    if(snr<10||p->filled<480||!p->candidate||p->quiet||p->settle){
+    if(c->step==CAL_CHORD){
+        if(snr<8||p->filled<480||!p->candidate||p->quiet||p->settle)
+            chord_gap(c,GUIDE_LISTEN);
+        else trial(c,p,out);
+        return c->step;
+    }
+    // The last 22 prompts already enforce the exact target and tuning.
+    int required_snr=c->step==CAL_SINGLE && v->index>=5*22 ? 7 : 10;
+    if(snr<required_snr||p->filled<480||!p->candidate||p->quiet||p->settle){
         v->heard=0;reset_take(c,GUIDE_LISTEN);return c->step;
     }
-    if(c->step==CAL_CHORD){trial(c,p,out);return c->step;}
+
     int midi=40+__builtin_ctzll(p->candidate);
     v->heard=midi;v->cents=pitch_cents(p,midi);
     v->hz=(int)lrintf(440*exp2f((100*(midi-69)+v->cents)/1200.f));
