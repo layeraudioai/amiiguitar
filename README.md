@@ -4,13 +4,12 @@ Turn a CFW Nintendo Switch (v1, v2, OLED, or Lite) into a wireless **Switch Pro 
 
 Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, **Linux**, and **Steam Deck** as the receiver — no CFW, PC, dongle, or ESP32 required.
 
----
-
-## Features
+## Audio guitar quick start
 
 - **Native Bluetooth Pro Controller (`057E:2009`):**
 - **Gibson Les Paul Wii Guitar forwarding from NS1 with CFW to any Pro Controller compliant device**
 - **Foward real guitars to Pro Controller protocol**
+
 ## Installation
 
 1. Download `riitarrd.zip`
@@ -21,14 +20,19 @@ Works with **Nintendo Switch 2**, **Nintendo Switch**, **macOS**, **Windows**, *
 6. On the target console, open **Controllers → Change Grip/Order** to pair.
 6. Boot stage tour into guitar controller mode or whatever
 
----
+### Five-color mapping
 
-## Building
-`make`
+Concert tuning uses A4 = 440 Hz. The 46 semitones run from open low E2 (82.41 Hz) to high E fret 21, C♯6 (1108.73 Hz). The following pattern repeats each octave.
 
----
+| Pitch classes | Fret | Pro button |
+| --- | --- | --- |
+| E, F, F♯ | Green | L |
+| G, G♯, A | Red | R |
+| A♯, B | Yellow | ZL |
+| C, C♯ | Blue | ZR |
+| D, D♯ | Orange | B |
 
-## Credits & Licenses
+Audio and the Wii guitar share the digital fret and strum bindings from guitar.txt. The audio downstrum takes priority on left Y for the pulse only. STRUM DPAD sends the configured DOWN button instead. Silence releases the audio contribution while physical controls stay available.
 
 - Pro Controller HID & NFC protocol port: [JereDev-Source/esp32-switch-controller](https://github.com/JereDev-Source/esp32-switch-controller) (GPL-3.0)
 - Bluetooth stack: [BlueKitchen BTstack](https://github.com/bluekitchen/btstack)
