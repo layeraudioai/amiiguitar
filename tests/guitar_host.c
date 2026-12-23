@@ -35,7 +35,16 @@ uint8_t l2cap_send(uint16_t c,const uint8_t *b,uint16_t n){
 }
 #define INPUT(a) channel_event(L2CAP_DATA_PACKET,65,a,sizeof a)
 int main(void){
-    GuitarFrame g;
+    GuitarFrame g=guitar_audio(31,true);
+    assert(g.buttons[0]==196&&g.buttons[2]==192&&g.y==-32767);
+    g=guitar_audio(3,false);
+    assert(g.buttons[0]==64&&g.buttons[2]==64&&!g.y);
+    map.strum_stick=false;
+    g=guitar_audio(1,true);
+    assert(g.buttons[2]==65&&!g.y);
+    map.strum_stick=true;
+    g=guitar_audio(0,true);
+    assert(!g.y&&!g.buttons[0]&&!g.buttons[2]);
     guitar_init();now=2000;guitar_tick(false);assert(phase==IDLE);
     now=2300;guitar_tick(false);assert(phase==SCAN);
     uint8_t fail[]={HCI_EVENT_COMMAND_STATUS,4,12,1,1,4};

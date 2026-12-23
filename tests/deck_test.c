@@ -26,5 +26,5 @@ int main(int argc,char **argv){
     for(int i=0;i<16;i++)deck_draw(pixels[0],5120,(Surface){.pad=a},2,i);
     deck_draw(pixels[0],5120,(Surface){0},1,1);
     if(argc>1){FILE *f=fopen(argv[1],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);}
-    puts("PASS: 20 controls, five fingers, stick tracking, release, D-pad, merging, rendering");
+    puts("PASS: 23 controls, five fingers, stick tracking, release, D-pad, merging, rendering");
 }

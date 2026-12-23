@@ -71,6 +71,9 @@ static void update_input(void){
     }
     Surface out=touchscreen(&fingers,contacts,count);
     if((out.local&~previous)&(1u<<SCAN_KEY))guitar_find();
+    unsigned tapped=out.local&~previous;
+    pickup_controls((tapped>>MIC_KEY)&1,2*((int)((tapped>>HARD_KEY)&1)-(int)((tapped>>SOFT_KEY)&1)));
+    out.audio=pickup_read();
     previous=out.local;
     padUpdate(&pad);
     uint64_t k=padGetButtons(&pad);
@@ -88,7 +91,13 @@ static void update_input(void){
         if(ms-exit_start>=1400)quit=true;
     }else exit_start=0;
     guitar_read(&guitar);
+    GuitarFrame signal=guitar_audio(out.audio.notes.mask,out.audio.notes.strum);
     out.pad=combine(handheld,guitar,out.pad);
+    if(out.audio.notes.mask){
+        for(int i=0;i<3;i++)out.pad.buttons[i]|=signal.buttons[i];
+        if(signal.y)out.pad.y=signal.y;
+        if((out.pad.buttons[2]&3)==3)out.pad.buttons[2]&=~3;
+    }
     GuitarFrame a=out.pad;
     controller_state_t *state=controller_state_get();
     state->right_buttons=a.buttons[0];state->shared_buttons=a.buttons[1];state->left_buttons=a.buttons[2];
@@ -169,7 +178,7 @@ int main(int argc,char **argv){
     mkdir("sdmc:/switch/amiiguitar",0777);
     rename("sdmc:/switch/amiiguitar/amiiguitar.log","sdmc:/switch/amiiguitar/previous.log");
     FILE *log=fopen("sdmc:/switch/amiiguitar/amiiguitar.log","w");if(log)fclose(log);
-    app_log("amiiguitar 1.4.0");
+    app_log("amiiguitar 1.5.0");
     if(R_FAILED(romfsInit()))return 1;
     bool loaded=deck_load("romfs:/deck.bin","romfs:/states.bin");
     romfsExit();
@@ -187,6 +196,7 @@ int main(int argc,char **argv){
     appletSetAutoSleepDisabled(true);appletLockExit();
     appletSetFocusHandlingMode(AppletFocusHandlingMode_NoSuspend);
     remove("sdmc:/switch/amiiguitar/stop");
+    pickup_start();
     Thread worker;
     Result rc=threadCreate(&worker,bluetooth_worker,NULL,NULL,128*1024,0x2b,1);
     bool created=R_SUCCEEDED(rc);
@@ -212,6 +222,7 @@ int main(int argc,char **argv){
         }
         quit=true;threadWaitForExit(&worker);
     }else app_log("Bluetooth thread error %08x",rc);
+    pickup_stop();
     if(created)threadClose(&worker);
     if(capture)appletSetRequiresCaptureButtonShortPressedMessage(false);
     if(psm_open)psmExit();

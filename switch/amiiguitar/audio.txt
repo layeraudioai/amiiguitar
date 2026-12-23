@@ -1,0 +1,16 @@
+# Copy to /switch/amiiguitar/audio.txt to override defaults. Input always starts off.
+# Chromatic order E F F# G G# A A# B C C# D D# with G R Y B O for the five frets.
+BANDS GGGRRRYYBBOO
+# Opening threshold in dBFS. Gate closes HYST_DB lower.
+OPEN_DB -32
+HYST_DB 9
+CUT_MS 20
+STRUM_MS 40
+# Maximum number of simultaneous pitches, 1 to 5.
+POLY 5
+# Stereo input channel 0 = average, 1 = left, 2 = right
+CHANNEL 0
+# Optional exact device names from amiiguitar.log
+# JACK_NAME BuiltInHeadset
+# USB_NAME Uac
+# LINE_NAME LineIn

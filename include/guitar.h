@@ -14,3 +14,4 @@ bool guitar_read(GuitarFrame *out);
 const char *guitar_status(void);
 int guitar_status_index(void);
 void guitar_find(void);
+GuitarFrame guitar_audio(unsigned mask,bool strum);

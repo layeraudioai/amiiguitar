@@ -282,3 +282,19 @@ void guitar_stop(void){
     if(scanning)gap_inquiry_stop();
     close_guitar();
 }
+
+// Called on the Bluetooth thread. Both sources share the same configured keys.
+GuitarFrame guitar_audio(unsigned mask,bool strum){
+    GuitarFrame g={0};
+    if(!mask)return g;
+    for(int i=0;i<5;i++)if(mask&(1u<<i)){
+        unsigned key=map.key[i];
+        if(key<G_OFF)g.buttons[key/8]|=1u<<(key%8);
+    }
+    if(strum){
+        unsigned key=map.key[STRUM_DOWN];
+        if(map.strum_stick)g.y=-32767;
+        else if(key<G_OFF)g.buttons[key/8]|=1u<<(key%8);
+    }
+    return g;
+}
