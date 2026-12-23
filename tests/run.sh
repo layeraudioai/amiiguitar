@@ -13,4 +13,14 @@ cc $flags tests/deck_test.c source/deck.c source/relay.c -lm -o "$d/deck"
 "$d/deck" "$d/screen.rgba"
 cc $flags tests/guitar_host.c -o "$d/guitar"
 "$d/guitar"
+cc $flags -O3 tests/pitch_test.c source/pitch.c -lm -o "$d/pitch"
+"$d/pitch"
+cc $flags -O3 tests/harmonics.c source/pitch.c -lm -o "$d/harmonics"
+"$d/harmonics"
 sh tests/run_nx_bt_transport_test.sh
+cc $flags -O2 -DPROFILE_PATH='"integration.txt"' -Itests/audio_mock tests/capture_test.c source/calibrate.c source/pitch.c -lm -o "$d/capture"
+(cd "$d" && ./capture)
+cc $flags -O2 tests/phrase.c source/pitch.c -lm -o "$d/phrase"
+"$d/phrase"
+cc $flags -O2 -DPROFILE_PATH='"aux-test.txt"' tests/calibration_test.c source/calibrate.c source/pitch.c -lm -o "$d/calibration"
+(cd "$d" && ./calibration)

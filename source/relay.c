@@ -12,6 +12,8 @@ const Button layout[]={
  {G_LEFT,280,526,88,88},{G_RIGHT,454,526,88,88},
  {G_X,1092,242,98,98},{G_B,1092,442,98,98},
  {G_Y,992,342,98,98},{G_A,1192,342,98,98},
+ {CAL_KEY,445,41,174,62},
+ {MIC_KEY,966,41,268,64},{SOFT_KEY,568,159,56,66},{HARD_KEY,712,159,56,66},
  {EXIT_KEY,1201,41,126,58},{SCAN_KEY,640,599,220,76}
 };
 const int button_count=sizeof layout/sizeof *layout;

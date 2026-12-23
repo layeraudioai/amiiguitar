@@ -1,0 +1,20 @@
+riitarrd 1.8.1 • Switch Lite headset check
+
+1. With the inline microphone unmuted, plug the headset into the Lite before launching riitarrd. Select AUX mic and speak near the inline microphone for five seconds. This tests the raw meters. Speech does not have to trigger a fret.
+2. Check RAW L and RAW R before adjusting the gate.
+   • Changing numbers mean samples are reaching the app. A single active channel is enough. Before calibration, CHANNEL 0 automatically picks the stronger side. A mono device shows Mono on the right.
+   • Zero PCM on both active channels throughout the test means buffers are arriving without a signal. Lowering the gate cannot repair this. Check the inline mute switch and reseat the plug. Cycle to Off and back to AUX mic.
+   • No data means there is no recent buffer. An error label indicates the audio worker could not open or continue the selected input.
+3. Try Line-in for five seconds too. No line input means no dedicated line device was listed. The app no longer substitutes the headset microphone.
+4. If a raw value changes but the center meter stays low, try a sustained guitar note. Lower the small AUDIO GATE threshold with the minus button until the note registers and idle noise still releases it.
+5. If capture still fails, exit with Hold to exit. Copy /switch/riitarrd/riitarrd.log before relaunch. The Audio: lines include input device names, return codes, buffer counts, raw peaks, chosen channel, RMS, threshold and fret mask. No sound is saved. This path retains the older project name.
+
+See README.md for build and configuration instructions.
+
+
+On AUX mic, 100 consecutive silent blocks trigger one reopen attempt.
+Check the log for "Audio: AUX retry". enabled=1 means Horizon accepted
+the input-target request. It does not prove that the mic is connected.
+Look for peakL or peakR above 0 and nonzero blocks after that line.
+"Audio: AUX release" records the result of disabling the request on exit.
+To turn off this retry, set AUX_RETRY 0 in /switch/riitarrd/audio.txt.

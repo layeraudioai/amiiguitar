@@ -26,5 +26,21 @@ int main(int argc,char **argv){
     for(int i=0;i<16;i++)deck_draw(pixels[0],5120,(Surface){.pad=a},2,i);
     deck_draw(pixels[0],5120,(Surface){0},1,1);
     if(argc>1){FILE *f=fopen(argv[1],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);}
-    puts("PASS: 20 controls, five fingers, stick tracking, release, D-pad, merging, rendering");
+    for(int i=1;i<CAL_COUNT;i++){
+        Surface stage={.audio={.mode=MIC_JACK,.cal=i,.progress=62,.level=-23,
+                        .guide={.index=0,.heard=40,.hz=82,.cents=0,.hint=GUIDE_HOLD},.threshold=-32,.channel=1,.left=-28,.right=-30}};
+        deck_draw(pixels[0],5120,stage,2,0);
+        if(argc>2 && i==CAL_SINGLE){
+            FILE *f=fopen(argv[2],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);
+        }
+    }
+    for(int m=-1;m<=ROWS;m++){
+        Surface live={.audio={.mode=MIC_JACK,.notes={.mask=2,.match=m},.channel=2,
+                           .level=-18,.threshold=-30,.left=-100,.right=-27}};
+        deck_draw(pixels[0],5120,live,2,0);
+        if(argc>3&&m==6){
+            FILE *f=fopen(argv[3],"wb");assert(f);fwrite(pixels,1,sizeof pixels,f);fclose(f);
+        }
+    }
+    puts("PASS: 24 controls, five fingers, stick tracking, release, D-pad, merging, rendering");
 }

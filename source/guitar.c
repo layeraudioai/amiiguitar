@@ -14,8 +14,8 @@ static void load_map(void){
     static const char *actions[]={"GREEN","RED","YELLOW","BLUE","ORANGE","UP","DOWN","PLUS","MINUS","WHAMMY"};
     static const char *keys[]={"Y","X","B","A",NULL,NULL,"R","ZR","MINUS","PLUS","RS","LS",NULL,NULL,NULL,NULL,
                                "DOWN","UP","RIGHT","LEFT",NULL,NULL,"L","ZL","OFF"};
-    FILE *f=fopen("sdmc:/switch/amiiguitar/guitar.txt","r");
-    if(!f)f=fopen("sdmc:/switch/amiiguitar/guitar.txt","r");
+    FILE *f=fopen("sdmc:/switch/riitarrd/guitar.txt","r");
+    if(!f)f=fopen("sdmc:/switch/riitarrd/guitar.txt","r");
     if(!f)return;
     char line[96],a[24],b[24];
     while(fgets(line,sizeof line,f)){
@@ -39,7 +39,7 @@ static void load_map(void){
 }
 
 // All state belongs to the Bluetooth worker. Incoming HID services remain
-// registered to amiiguitar. Only the two outgoing channels use this callback.
+// registered to riitarrd. Only the two outgoing channels use this callback.
 static enum {IDLE,SCAN,NAME,CONTROL,DATA,SETTLE,WRITE1,WRITE2,IDENTIFY,MODE,LED,PLAY,STOP} phase;
 static uint16_t ctrl,intr,clock_offset;
 static uint8_t repetition;
@@ -281,4 +281,20 @@ void guitar_stop(void){
     enter(STOP);
     if(scanning)gap_inquiry_stop();
     close_guitar();
+}
+
+// Called on the Bluetooth thread. Both sources share the same configured keys.
+GuitarFrame guitar_audio(unsigned mask,bool strum){
+    GuitarFrame g={0};
+    if(!mask)return g;
+    for(int i=0;i<5;i++)if(mask&(1u<<i)){
+        unsigned key=map.key[i];
+        if(key<G_OFF)g.buttons[key/8]|=1u<<(key%8);
+    }
+    if(strum){
+        unsigned key=map.key[STRUM_DOWN];
+        if(map.strum_stick)g.y=-32767;
+        else if(key<G_OFF)g.buttons[key/8]|=1u<<(key%8);
+    }
+    return g;
 }

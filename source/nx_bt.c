@@ -33,7 +33,7 @@ const hci_transport_config_uart_t *nx_bt_config(void) { return &transport_config
 static void read_baud_config(void) {
     transport_config.baudrate_main = 0;
     // Keep the hardware-tested startup until the 3 Mbit/s path is tested on each board.
-    FILE *f = fopen("sdmc:/switch/amiiguitar/uart-baud.txt", "r");
+    FILE *f = fopen("sdmc:/switch/riitarrd/uart-baud.txt", "r");
     if (!f) return;
     char text[32]; size_t n = fread(text, 1, sizeof(text)-1, f);
     bool complete = !ferror(f) && feof(f); fclose(f); text[n] = 0;

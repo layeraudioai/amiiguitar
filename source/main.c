@@ -31,7 +31,7 @@ static btstack_tlv_posix_t tlv_context;
 void app_log(const char *fmt, ...) {
     char buf[384]; va_list args; va_start(args,fmt); vsnprintf(buf,sizeof(buf),fmt,args); va_end(args);
     mutexLock(&log_mutex);
-    FILE *f=fopen("sdmc:/switch/amiiguitar/amiiguitar.log","a");
+    FILE *f=fopen("sdmc:/switch/riitarrd/riitarrd.log","a");
     if(f) {fprintf(f,"%s\n",buf);fclose(f);}
     mutexUnlock(&log_mutex);
 }
@@ -46,7 +46,7 @@ static void dump_packet(uint8_t type,uint8_t in,uint8_t *p,uint16_t n) {
 static uint64_t now_ms(void){return armTicksToNs(armGetSystemTick())/1000000ULL;}
 /* While Capture is routed to the app, HOS reports a short press only as an applet message; it becomes a Capture pulse
  * for the remote console. HOME and long Capture never reach the app, so the Play screen offers touch buttons for them. */
-static bool amiiguitar_main_loop(void) {
+static bool riitarrd_main_loop(void) {
     u32 msg=0;
     if(R_FAILED(appletGetMessage(&msg)))return true;
     if(msg==AppletMessage_CaptureButtonShortPressed) {
@@ -71,6 +71,10 @@ static void update_input(void){
     }
     Surface out=touchscreen(&fingers,contacts,count);
     if((out.local&~previous)&(1u<<SCAN_KEY))guitar_find();
+    unsigned tapped=out.local&~previous;
+    if(tapped&(1u<<CAL_KEY))pickup_calibrate();
+    pickup_controls((tapped>>MIC_KEY)&1,2*((int)((tapped>>HARD_KEY)&1)-(int)((tapped>>SOFT_KEY)&1)));
+    out.audio=pickup_read();
     previous=out.local;
     padUpdate(&pad);
     uint64_t k=padGetButtons(&pad);
@@ -88,7 +92,13 @@ static void update_input(void){
         if(ms-exit_start>=1400)quit=true;
     }else exit_start=0;
     guitar_read(&guitar);
+    GuitarFrame signal=guitar_audio(out.audio.notes.mask,out.audio.notes.strum);
     out.pad=combine(handheld,guitar,out.pad);
+    if(out.audio.notes.mask){
+        for(int i=0;i<3;i++)out.pad.buttons[i]|=signal.buttons[i];
+        if(signal.y)out.pad.y=signal.y;
+        if((out.pad.buttons[2]&3)==3)out.pad.buttons[2]&=~3;
+    }
     GuitarFrame a=out.pad;
     controller_state_t *state=controller_state_get();
     state->right_buttons=a.buttons[0];state->shared_buttons=a.buttons[1];state->left_buttons=a.buttons[2];
@@ -126,14 +136,14 @@ static void bluetooth_worker(void *arg) {
         hci_dump_init(&dump);hci_dump_enable_packet_log(false);
         hci_init(nx_bt_transport(),nx_bt_config());hci_set_chipset(btstack_chipset_bcm_instance());
         // Private application identity/bonds; never access Horizon's Bluetooth database.
-        FILE *f=fopen("sdmc:/switch/amiiguitar/address.bin","rb");
+        FILE *f=fopen("sdmc:/switch/riitarrd/address.bin","rb");
         bool have_identity=f && fread(port_identity,1,6,f)==6;if(f)fclose(f);
         if(!have_identity) {
             randomGet(port_identity,6);port_identity[0]=0x02;
-            f=fopen("sdmc:/switch/amiiguitar/address.bin","wb");if(f){fwrite(port_identity,1,6,f);fclose(f);}
+            f=fopen("sdmc:/switch/riitarrd/address.bin","wb");if(f){fwrite(port_identity,1,6,f);fclose(f);}
         }
         hci_set_bd_addr(port_identity);
-        const btstack_tlv_t *tlv=btstack_tlv_posix_init_instance(&tlv_context,"sdmc:/switch/amiiguitar/bonds.tlv");
+        const btstack_tlv_t *tlv=btstack_tlv_posix_init_instance(&tlv_context,"sdmc:/switch/riitarrd/bonds.tlv");
         hci_set_link_key_db(btstack_link_key_db_tlv_get_instance(tlv,&tlv_context));
         observer.callback=observe_hci;hci_add_event_handler(&observer);
         hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
@@ -146,8 +156,8 @@ static void bluetooth_worker(void *arg) {
             nx_bt_poll();btstack_run_loop_embedded_execute_once();
             uint64_t now=armGetSystemTick();
             if(armTicksToNs(now-last_stop_check)>500000000ULL) {
-                FILE *stop_file=fopen("sdmc:/switch/amiiguitar/stop","rb");
-                if(stop_file){fclose(stop_file);remove("sdmc:/switch/amiiguitar/stop");quit=true;}
+                FILE *stop_file=fopen("sdmc:/switch/riitarrd/stop","rb");
+                if(stop_file){fclose(stop_file);remove("sdmc:/switch/riitarrd/stop");quit=true;}
                 last_stop_check=now;
             }
             if(!ready && armTicksToNs(now-start)>60000000000ULL){app_log("Initialization timed out");break;}
@@ -166,10 +176,11 @@ static void bluetooth_worker(void *arg) {
 int main(int argc,char **argv){
     (void)argc;(void)argv;
     mutexInit(&view_lock);mutexInit(&log_mutex);
-    mkdir("sdmc:/switch/amiiguitar",0777);
-    rename("sdmc:/switch/amiiguitar/amiiguitar.log","sdmc:/switch/amiiguitar/previous.log");
-    FILE *log=fopen("sdmc:/switch/amiiguitar/amiiguitar.log","w");if(log)fclose(log);
-    app_log("amiiguitar 1.4.0");
+    mkdir("sdmc:/switch/riitarrd",0777);
+    mkdir("sdmc:/switch/riitarrd",0777);
+    rename("sdmc:/switch/riitarrd/riitarrd.log","sdmc:/switch/riitarrd/previous.log");
+    FILE *log=fopen("sdmc:/switch/riitarrd/riitarrd.log","w");if(log)fclose(log);
+    app_log("riitarrd 1.8.1");
     if(R_FAILED(romfsInit()))return 1;
     bool loaded=deck_load("romfs:/deck.bin","romfs:/states.bin");
     romfsExit();
@@ -186,14 +197,15 @@ int main(int argc,char **argv){
     bool capture=R_SUCCEEDED(appletSetRequiresCaptureButtonShortPressedMessage(true));
     appletSetAutoSleepDisabled(true);appletLockExit();
     appletSetFocusHandlingMode(AppletFocusHandlingMode_NoSuspend);
-    remove("sdmc:/switch/amiiguitar/stop");
+    remove("sdmc:/switch/riitarrd/stop");
+    pickup_start();
     Thread worker;
     Result rc=threadCreate(&worker,bluetooth_worker,NULL,NULL,128*1024,0x2b,1);
     bool created=R_SUCCEEDED(rc);
     if(created)rc=threadStart(&worker);
     if(R_SUCCEEDED(rc)){
         uint64_t last=0;
-        while(amiiguitar_main_loop()&&!worker_done&&!quit){
+        while(riitarrd_main_loop()&&!worker_done&&!quit){
             if(psm_open&&(!last||now_ms()-last>=5000)){
                 u32 pct=100;PsmChargerType chg=PsmChargerType_Unconnected;
                 if(R_SUCCEEDED(psmGetBatteryChargePercentage(&pct))){
@@ -212,6 +224,7 @@ int main(int argc,char **argv){
         }
         quit=true;threadWaitForExit(&worker);
     }else app_log("Bluetooth thread error %08x",rc);
+    pickup_stop();
     if(created)threadClose(&worker);
     if(capture)appletSetRequiresCaptureButtonShortPressedMessage(false);
     if(psm_open)psmExit();
